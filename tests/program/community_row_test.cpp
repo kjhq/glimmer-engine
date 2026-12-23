@@ -29,7 +29,7 @@ void check(bool ok, const std::string& what, const std::string& got = "") {
 CommunityRow plain_row() {
     CommunityRow r;
     r.submitter = "tester"; r.date = "2026-10-24"; r.commit = "abc1234"; r.engine_version = BASALT_VERSION; r.preset = "community-1";
-    r.model = "Qwen3.8-Flash-Next"; r.kv = "int8";
+    r.model = "Muse-Glimmer-1.5-30B"; r.kv = "int8";
     r.gpus = {{"RTX 5090", 32, 400, "5.0 x16", 55.3, 2910, 14001}, {"RTX 5060 Ti", 16, 180, "5.0 x8", 27.9, 2572, 14001}};
     r.cpu = "Test CPU 9, 16 cores";
     r.ram_gib = 64; r.ram_gbps = 78.2; r.os = "Linux"; r.quant = "NVFP4";
@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
 
     const std::string one =
         "{\n  \"submitter\": \"tester\",\n  \"date\": \"2026-10-24\",\n  \"commit\": \"abc1234\",\n  \"engine_version\": \"" BASALT_VERSION "\",\n"
-        "  \"preset\": \"community-1\",\n  \"model\": \"Qwen3.8-Flash-Next\",\n  \"gpus\": [\n    {\n      \"name\": \"RTX 5090\",\n"
+        "  \"preset\": \"community-1\",\n  \"model\": \"Muse-Glimmer-1.5-30B\",\n  \"gpus\": [\n    {\n      \"name\": \"RTX 5090\",\n"
         "      \"vram_gib\": 32,\n      \"power_w\": 400,\n      \"pcie\": \"5.0 x16\",\n      \"h2d_gbps\": 55.3,\n      \"sm_mhz\": 2910,\n      \"mem_mhz\": 14001\n    },\n    {\n      \"name\": \"RTX 5060 Ti\",\n"
         "      \"vram_gib\": 16,\n      \"power_w\": 180,\n      \"pcie\": \"5.0 x8\",\n      \"h2d_gbps\": 27.9,\n      \"sm_mhz\": 2572,\n      \"mem_mhz\": 14001\n    }\n  ],\n  \"ram_gib\": 64,\n"
         "  \"cpu\": \"Test CPU 9, 16 cores\",\n  \"ram_gbps\": 78.2,\n"
@@ -164,21 +164,21 @@ int main(int argc, char** argv) {
         check(id.size() == 12 && id.find_first_not_of("0123456789abcdef") == std::string::npos, "the id is 12 hex digits", id);
         check(community_run_id(b) == id, "the id ignores the submitter's case and the figures");
         check(community_run_id(c) != id && community_run_id(d) != id, "another power limit or system is another id");
-        check(community_model_slug("Qwen3.8-Flash-Next") == "qwen3.8-flash-next" && community_model_slug("Hy4-flash") == "hy4-flash", "model slug");
+        check(community_model_slug("Muse-Glimmer-1.5-30B") == "muse-glimmer-1.5-30b" && community_model_slug("Hy4-flash") == "hy4-flash", "model slug");
     }
 
     // writing a run: a file under runs/<slug>/<id>.json; the same setup again overwrites it and keeps its notes
     {
         const std::string dir = basalt::platform::temp_dir() + "/community_row_test_" + community_run_id(plain_row());
         CommunityRow r = plain_row();
-        std::remove((dir + "/runs/qwen3.8-flash-next/" + community_run_id(r) + ".json").c_str());   // a leftover of an earlier run
+        std::remove((dir + "/runs/muse-glimmer-1.5-30b/" + community_run_id(r) + ".json").c_str());   // a leftover of an earlier run
         CommunityEdit e;
         const bool ok = community_write_run(dir, r, err, &e);
         std::string text;
-        check(ok && !e.replaced && e.path == dir + "/runs/qwen3.8-flash-next/" + community_run_id(r) + ".json" && read_all(e.path.c_str(), text) &&
+        check(ok && !e.replaced && e.path == dir + "/runs/muse-glimmer-1.5-30b/" + community_run_id(r) + ".json" && read_all(e.path.c_str(), text) &&
                   text == one + "\n", "a run is written as its own file with a final newline", err + text);
         CommunityRow back;
-        check(community_parse_row(text, back, err) && back.submitter == "tester" && back.engine_version == BASALT_VERSION && back.model == "Qwen3.8-Flash-Next" && back.gpus.size() == 2 &&
+        check(community_parse_row(text, back, err) && back.submitter == "tester" && back.engine_version == BASALT_VERSION && back.model == "Muse-Glimmer-1.5-30B" && back.gpus.size() == 2 &&
                   back.gpus[1].power_w == 180 && back.ram_gib == 64 && back.cpu == "Test CPU 9, 16 cores" && back.notes.empty() &&
                   community_run_id(back) == community_run_id(r), "the file reads back to the same setup and id", err);
         r.notes = "hand \"written\"\n\x08\x0c \xE2\x82\xAC\xF0\x9F\x98\x80";

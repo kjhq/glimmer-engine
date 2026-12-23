@@ -23,7 +23,6 @@ public:
 
     Tokenizer() {
         for (int32_t& id : byte_id_) id = -1;
-        for (int32_t& id : spm_ascii_) id = -1;
     }
 
     /// `vocab_json` is {"token text": id}, `merges_txt` one "left right" pair per line, best rank first, `types_json`
@@ -34,10 +33,6 @@ public:
     /// A piece that is itself a vocabulary entry becomes that token whole, not merged from its bytes (Hugging Face
     /// BPE's ignore_merges). Set before load().
     void set_ignore_merges(bool on) { ignore_merges_ = on; }
-    /// SentencePiece's BPE (Hugging Face BPE with byte_fallback after a space -> U+2581 normalizer): a piece starts as its
-    /// characters, a character that is no vocabulary entry as its bytes' byte-fallback tokens (type 6), and U+2581 in the
-    /// text is a space. The tables then spell the space mark as a space. Set before load().
-    void set_sentencepiece(bool on) { spm_ = on; }
 
     bool load(std::string_view vocab_json, std::string_view merges_txt, std::string_view types_json, std::string& err);
     bool loaded() const { return !raw_.empty(); }
@@ -53,8 +48,8 @@ public:
     /// A plain token for this entire piece, without running merges or touching the encode cache.
     int32_t whole_id(std::string_view bytes) const {
         if (ignore_merges_) return bytes.empty() ? -1 : whole_.find(bytes, raw_);
-        // A single byte needs no merges in byte BPE. SentencePiece byte ids are fallbacks.
-        if (spm_ || bytes.size() != 1 || raw_.empty()) return -1;
+        // A single byte needs no merges in byte BPE.
+        if (bytes.size() != 1 || raw_.empty()) return -1;
         const int32_t id = byte_id_[(uint8_t) bytes.front()];
         return is_special(id) ? -1 : id;
     }
@@ -126,8 +121,6 @@ private:
     std::vector<std::string> raw_;          // token id -> bytes
     std::vector<uint8_t> special_;          // 1 for control/user-defined special tokens (type 3 or 4)
     int32_t byte_id_[256];                  // byte -> its single-byte token, or -1
-    int32_t spm_ascii_[128];                // sentencepiece: ASCII byte -> single-char token (or byte fallback), or -1
-    int32_t spm_space_id_ = -1;             // sentencepiece: space (" ") token id for U+2581 normalization, or -1
     std::vector<Merge> merges_;             // open addressing, power-of-two size
     uint64_t merge_mask_ = 0;
     LiteralSet always_, all_;               // type 4 only, and types 3 and 4
@@ -139,8 +132,6 @@ private:
 
     PreTokenize pretokenize_ = nullptr;
     bool ignore_merges_ = false;
-    bool spm_ = false;
-    StringIdMap chars_;   // sentencepiece: a one-character entry's bytes (in raw_) -> its id
     StringIdMap whole_;   // with ignore_merges: a plain entry's bytes (in raw_) -> its id
     // scratch for the pre-tokenizer and the merger, kept between calls
     std::vector<size_t> ends_;

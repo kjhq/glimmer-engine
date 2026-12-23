@@ -322,8 +322,8 @@ bool plan_takes_kv(const std::string& plan_answer, const std::string& format) {
 }
 
 std::string fixtures_for(const std::string& dir, const std::string& plan_answer) {
-    const std::string arch = plan_field(plan_answer, "arch");
-    if (arch.empty()) return dir;
+    std::string arch = plan_field(plan_answer, "arch");
+    if (arch.empty()) arch = "museglimmer";      // a plan that names no model: the only model this build serves
     std::error_code ec;
     const std::filesystem::path own = std::filesystem::path(dir) / arch;
     return std::filesystem::is_directory(own, ec) ? own.string() : dir;

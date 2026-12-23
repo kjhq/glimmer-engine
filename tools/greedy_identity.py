@@ -4,17 +4,11 @@
     python3 tools/greedy_identity.py --slots BIN --model FILE.basalt [--fixtures DIR] [--tokens N] [-- ENGINE ARGS...]
 
 Each binary runs as `--serve` with BASE plus any flags after `--` (which replace BASE values). The bench fixtures'
-prompts (conv, struct, prose: comma-separated token ids per line; the model's own folder of them when the fixtures have
-one, as basalt-bench picks) run at temperature 0 and every token is compared.
-For qwen4exp packs, adaptive swaps are off so placement cannot drift; pin the main card's tier too (`-- --expert-cache
-N`) when the builds' VRAM use differs, since auto-sized tiers change rounding. A second card's tier holds what fits:
-check that its expert count ("peer GPU 1: N experts" in both logs) matches.
+prompts (conv, struct, prose: comma-separated token ids per line) run at temperature 0 and every token is compared.
 
 --slots: one build, one engine with batch slots. Each prompt runs alone as a solo request, then alone in every slot, then
 all prompts together with the prompt-to-slot order rotated through every slot; each run is compared token by token with
-the solo one. A slot reads its prompt through the batched prompt path, so BASE_SLOTS sets `--short-read 0` (for the models
-that take it) and the solo request reads it that way too (a short read through the decode windows is a different computation, see
-docs/precision/qwen38-flash-next.md#prefill).
+the solo one.
 
 Prints "GREEDY IDENTICAL" (exit 0) or "GREEDY DIFFERS" with the first difference (exit 1); exit 2 when an engine fails.
 """
@@ -39,45 +33,15 @@ from serve.flag_table import facts, load, spelling  # noqa: E402
 PROMPTS = ("conv", "struct", "prose")
 # flags after `--` replace these
 BASE = ["--spec", "7", "--max-context", "8192"]
-PINNED = ["--adapt-swaps", "0", "--peer-adapt-swaps", "0"]
-# BASE_SLOTS and PINNED hold flags only some models take; each is kept for the models data/flags.toml lists for it
 # --slots: drafting and the prompt and conversation caches off, so every run starts from the prompt alone
 SLOTS = 4
 BASE_SLOTS = ["--max-running", str(SLOTS), "--spec", "0", "--max-context", "8192", "--prompt-cache", "0",
-              "--conversation-cache-mib", "0", "--short-read", "0"]
-
-
-def model_arch(model_path: str) -> str | None:
-    """Read general.architecture from a .basalt pack's meta section (None when unreadable or absent)."""
-    try:
-        mf = ModelFile(model_path, versions=(1, 2, 3))
-        meta = json.loads(mf.read("meta"))
-    except (OSError, ValueError, KeyError, struct.error):
-        return None
-    return (meta.get("gguf_kv") or {}).get("general.architecture")
-
-
-def for_arch(args: list[str], arch: str | None) -> list[str]:
-    """`args` without the flags (and values) that data/flags.toml restricts to models other than `arch`."""
-    takes = {}
-    for section in load().values():
-        for key, entry in section.items():
-            if "models" in facts(entry):
-                takes[spelling(key)] = facts(entry)["models"]
-    out: list[str] = []
-    i = 0
-    while i < len(args):
-        has_value = i + 1 < len(args) and not args[i + 1].startswith("--")
-        if arch in takes.get(args[i], [arch]):
-            out += args[i:i + 1 + has_value]
-        i += 1 + has_value
-    return out
+              "--conversation-cache-mib", "0"]
 
 
 def build_args(model_path: str, extra: list[str]) -> list[str]:
-    """Engine args for `model_path`: the pinned flags go to the models that take them."""
-    arch = model_arch(model_path)
-    return set_args(["--model", model_path, *BASE], for_arch(PINNED, arch) + extra)
+    """Engine args for `model_path`."""
+    return set_args(["--model", model_path, *BASE], extra)
 
 
 def set_args(args: list[str], extra: list[str]) -> list[str]:
@@ -252,17 +216,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("new", nargs="?")
     ap.add_argument("--slots", metavar="BIN", help="check one build's batch slots against its solo requests")
     ap.add_argument("--model", required=True)
-    ap.add_argument("--fixtures", default=str(HERE.parent / "data" / "bench"),
-                    help="the fixtures folder; its subfolder named for the model's architecture when there is one")
+    ap.add_argument("--fixtures", default=str(HERE.parent / "data" / "bench" / "museglimmer"),
+                    help="the fixtures folder")
     ap.add_argument("--tokens", type=int, default=300)
     a = ap.parse_args(argv)
     if not ((a.slots is not None and a.ref is None) or (a.slots is None and a.ref is not None and a.new is not None)):
         ap.error("give REF_BIN NEW_BIN, or --slots BIN")
 
     fixtures = Path(a.fixtures)
-    arch = model_arch(a.model)
-    if arch and (fixtures / arch).is_dir():
-        fixtures = fixtures / arch
     prompts = []
     for name in PROMPTS:
         path = fixtures / f"{name}.ids"
@@ -273,8 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_args(a.model, extra)
     logs = Path(tempfile.mkdtemp(prefix="greedy-identity-"))
     if a.slots is not None:
-        base = for_arch(PINNED + BASE_SLOTS, arch)
-        return slots_check(a.slots, set_args(["--model", a.model, *base], extra), PROMPTS, prompts, a.tokens, logs)
+        return slots_check(a.slots, set_args(["--model", a.model, *BASE_SLOTS], extra), PROMPTS, prompts, a.tokens, logs)
     results = {}
     for label, engine_bin in (("ref", a.ref), ("new", a.new)):
         r = run(label, engine_bin, args, prompts, a.tokens, logs)

@@ -11,9 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import exl3 as X  # noqa: E402
 
 
-NGRAM_SUMS = {160: (0x65c72248, 0xe38af004, 0xc013affc, 0x01541584, 0x116b08d8, 0xbc7c6740, 0xe1eb33f8, 0xeb39dcc8),
-              128: (0xb706e768, 0xb01a1984, 0x492923d4, 0x5b27ff6c, 0x58533f84, 0xd17d4de0, 0x41488468, 0x2356dc08)}
-
 
 def slow_states(tile: np.ndarray, k2: int) -> list:
     """One tile's states read bit by bit: the stream is the uint32 words, most significant bit first."""
@@ -73,12 +70,6 @@ def ref_weight(trellis: np.ndarray, suh: np.ndarray, svh: np.ndarray) -> np.ndar
 
 
 class Exl3Test(unittest.TestCase):
-    def test_ring_bits_refuses_no_groups_before_dividing(self):
-        for groups in (0, -1):
-            with self.assertRaisesRegex(X.Exl3Error, f"not {groups} rings"):
-                X.ring_bits(64, groups)
-        self.assertEqual(X.ring_bits(2 * 17, 2), 1)
-
     def test_states_match_a_bitwise_read(self):
         rng = np.random.default_rng(0)
         for k2 in X.K2_VALID:
@@ -129,70 +120,6 @@ class Exl3Test(unittest.TestCase):
         y = (xr @ X.reconstruct(tr).astype(np.float64)) @ h * svh.astype(np.float64)
         self.assertLess(np.abs(x @ w - y).max(), 1e-9)
         self.assertLess(np.abs(h @ h - np.eye(128)).max(), 1e-12)
-
-    def test_embedding_rows_are_rotated_rings(self):
-        rng = np.random.default_rng(3)
-        for k in (2, 4, 5):
-            groups, n = 3, 4
-            sym = rng.integers(0, 1 << k, size=(n * groups, X.RING))
-            scale = (rng.random(n * groups) * 0.05 + 0.01).astype(np.float16)
-            signs = np.where(rng.random((groups, X.RING)) < 0.5, -1, 1).astype(np.float16)
-            rows = np.zeros((n * groups, 1 + 16 * k), np.uint16)
-            rows[:, 0] = scale.view(np.uint16)
-            for i in range(X.RING):          # step i's symbol at stream bits [i k, (i + 1) k), least significant first
-                for b in range(k):
-                    bit = i * k + b
-                    rows[:, 1 + bit // 16] |= (((sym[:, i] >> b) & 1) << (bit % 16)).astype(np.uint16)
-            got = X.embedding_rows(rows.reshape(n, -1), signs)
-            self.assertEqual(got.shape, (n, groups * X.RING))
-            # by hand: state i = symbols i, i - 1, ... from bit 0 up
-            want = np.empty((n * groups, X.RING))
-            for i in range(X.RING):
-                st = np.zeros(n * groups, np.int64)
-                for j in range((15 + k) // k):
-                    st |= sym[:, (i - j) % X.RING] << (j * k)
-                want[:, i] = X.mul1_table()[st & 0xFFFF].astype(np.float32) * scale.astype(np.float32)
-            want = (want @ X.hadamard(X.RING)).reshape(n, groups, X.RING) * signs[None].astype(np.float64)
-            self.assertLess(np.abs(got - want.reshape(n, -1)).max(), 1e-6, f"K {k}")
-        with self.assertRaises(X.Exl3Error):
-            X.ring_bits(650, 9)
-
-    def test_ngram_rows_are_scaled_rings_plus_a_bias(self):
-        rng = np.random.default_rng(4)
-        for w in (160, 128):
-            for k in range(1, 9):
-                n = 5
-                sym = rng.integers(0, 1 << k, size=(n, w))
-                scale = (rng.random(n) * 0.05 + 0.01).astype(np.float16)
-                bias = (rng.standard_normal((n, w)) * 0.01).astype(np.float16)
-                rows = np.zeros((n, 1 + w * k // 16), np.uint16)
-                rows[:, 0] = scale.view(np.uint16)
-                for i in range(w):
-                    for b in range(k):
-                        bit = i * k + b
-                        rows[:, 1 + bit // 16] |= (((sym[:, i] >> b) & 1) << (bit % 16)).astype(np.uint16)
-                want = np.empty((n, w), np.float32)
-                for i in range(w):
-                    st = np.zeros(n, np.int64)
-                    for j in range((15 + k) // k):
-                        st |= sym[:, (i - j) % w] << (j * k)
-                    want[:, i] = X.mul1_table()[st & 0xFFFF].astype(np.float32) * scale.astype(np.float32)
-                self.assertTrue(np.array_equal(X.ngram_rows(rows, w), want), f"{w} K {k}")
-                self.assertTrue(np.array_equal(X.ngram_rows(rows, w, bias), want + bias.astype(np.float32)), f"{w} K {k}")
-        for words, w in ((92, 160), (41, 120), (0, 128)):   # no K of 1 .. 8; a width that is not whole 16-value groups
-            with self.assertRaises(X.Exl3Error):
-                X.ngram_rows(np.zeros((1, words), np.uint16), w)
-
-    def test_ngram_row_checksums(self):
-        # the values tests/kernels/exl3_ngram_parity.cpp expects of the engine's decoder
-        for w, want in NGRAM_SUMS.items():
-            for k in range(1, 9):
-                i = np.arange(2 + w * k // 8)
-                row = (((i * 37 + 11) & 0xFF) ^ (((i * i) >> 3) & 0xFF)).astype(np.uint8)
-                v = X.ngram_rows(row.view("<u2")[None], w)[0]
-                weights = np.arange(1, w + 1, dtype=np.uint64) * v.view(np.uint32).astype(np.uint64)
-                s = int(weights.sum()) & 0xFFFFFFFF
-                self.assertEqual(s, want[k - 1], f"{w} K {k}: {s:#010x}")
 
     def test_tile_states_bit_exact_all_k2_and_chunk_boundaries(self):
         rng = np.random.default_rng(10)
@@ -278,14 +205,14 @@ class Exl3Test(unittest.TestCase):
                 self.assertTrue(np.array_equal(got, want), f"k2={k2}, shape={(kt, nt)}")
 
     def test_hadamard_cached_and_read_only(self):
-        for n in (1, 2, X.HAD, X.RING):
+        for n in (1, 2, X.HAD, 256):
             h = X.hadamard(n)
             self.assertTrue(np.array_equal(h, ref_hadamard(n)), f"n={n}")
             self.assertFalse(h.flags.writeable, f"n={n}")
             with self.assertRaises(ValueError):
                 h[0, 0] = 0.0
         self.assertIs(X.hadamard(), X.hadamard())
-        self.assertIs(X.hadamard(X.RING), X.hadamard(X.RING))
+        self.assertIs(X.hadamard(256), X.hadamard(256))
         for bad in (0, -4, 3, 129):
             with self.assertRaises(X.Exl3Error):
                 X.hadamard(bad)

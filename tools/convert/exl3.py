@@ -17,11 +17,6 @@ K = KA + 0.5 alternately KA (even t) and KA + 1 (odd t) bits, so `words` (uint16
 a state s to  fp16(fma(1024 + bytesum(s * 0x83DCD12D mod 2^32), 0x1eee, 0xc931)),  an affine function of the byte
 sum rounded once to fp16.  Step t is tile element PERM[t] = row * 16 + column (row: input, column: output).
 
-A token embedding table is stored row by row instead (`trellis` int16 [rows, groups * (1 + 16 K)], `signs` fp16
-[groups, 256]): each row is `groups` rings of 256 values, a ring an fp16 scale word then a tail-biting stream of
-256 K bits read as little-endian uint16 words, least significant bit first, K bits a step.  Step i's state stacks
-the symbols of steps i, i - 1, ... from bit 0 up, and the group is  signs[g] * H256 (mul1(states) * scale).
-
 Only the mul1 codebook is read; the 3INST and mcg codebooks and the packed sign vectors of older files are refused.
 """
 from __future__ import annotations
@@ -193,63 +188,3 @@ def weight(trellis: np.ndarray, suh: np.ndarray, svh: np.ndarray) -> np.ndarray:
     w = (w.reshape(k, n // HAD, HAD) @ h).reshape(k, n)
     w *= svh.astype(np.float64)[None, :]
     return w
-
-
-RING = 256
-
-
-def ring_bits(words: int, groups: int) -> int:
-    """K of a token-embedding row of `words` uint16 in `groups` rings."""
-    if groups <= 0:
-        raise Exl3Error(f"embedding rows of {words} uint16 are not {groups} rings of 256 values")
-    per = words // groups - 1
-    if words % groups or per <= 0 or per % 16 or not 1 <= per // 16 <= 8:
-        raise Exl3Error(f"embedding rows of {words} uint16 are not {groups} rings of 256 values")
-    return per // 16
-
-
-def embedding_rows(rows: np.ndarray, signs: np.ndarray) -> np.ndarray:
-    """Token-embedding rows, uint16 [n, groups * (1 + 16 K)] with signs fp16 [groups, 256] -> float32 [n, groups * 256]."""
-    groups = signs.shape[0]
-    k = ring_bits(rows.shape[1], groups)
-    r = np.ascontiguousarray(rows).view("<u2").reshape(rows.shape[0] * groups, 1 + 16 * k)
-    scale = r[:, 0].copy().view("<f2").astype(np.float32)
-    stream = r[:, 1:].astype(np.int64)
-    words = stream.shape[1]
-    bit = np.arange(RING) * k
-    window = stream[:, bit >> 4] | (stream[:, ((bit >> 4) + 1) % words] << 16)
-    sym = (window >> (bit & 15)) & ((1 << k) - 1)
-    st = np.zeros_like(sym)
-    for j in range((15 + k) // k):
-        st |= np.roll(sym, j, axis=1) << (j * k)
-    v = mul1_table()[st & 0xFFFF].astype(np.float32) * scale[:, None]
-    v = (v.astype(np.float64) @ hadamard(RING)).reshape(rows.shape[0], groups, RING) * signs.astype(np.float64)[None]
-    return v.reshape(rows.shape[0], groups * RING).astype(np.float32)
-
-
-def ngram_bits(words: int, width: int) -> int:
-    """K of an n-gram row of `words` uint16 and `width` values."""
-    if width <= 0 or width % 16:
-        raise Exl3Error(f"n-gram rows of {width} values are not whole 16-value ring words")
-    k, rest = divmod(16 * (words - 1), width)
-    if rest or not 1 <= k <= 8:
-        raise Exl3Error(f"n-gram rows of {words} uint16 are not a scale and a ring of {width} values")
-    return k
-
-
-def ngram_rows(rows: np.ndarray, width: int, bias: np.ndarray | None = None) -> np.ndarray:
-    """N-gram rows, uint16 [n, 1 + width K / 16] (an fp16 scale, then a ring of `width` steps of K bits) -> float32
-    [n, width]: codebook value * scale, plus `bias` (float32 [n, width] or [width], each row's head's) when given."""
-    r = np.ascontiguousarray(rows).view("<u2")
-    k = ngram_bits(r.shape[1], width)
-    scale = r[:, 0].copy().view("<f2").astype(np.float32)
-    stream = r[:, 1:].astype(np.int64)
-    words = stream.shape[1]
-    bit = np.arange(width) * k
-    window = stream[:, bit >> 4] | (stream[:, ((bit >> 4) + 1) % words] << 16)
-    sym = (window >> (bit & 15)) & ((1 << k) - 1)
-    st = np.zeros_like(sym)
-    for j in range((15 + k) // k):
-        st |= np.roll(sym, j, axis=1) << (j * k)
-    v = mul1_table()[st & 0xFFFF].astype(np.float32) * scale[:, None]
-    return v if bias is None else v + bias.astype(np.float32)

@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
@@ -60,7 +61,7 @@ class Limit(unittest.TestCase):
         self.assertIn("src/a.zig: unclassified", found[0])
 
     def test_vendored_code_is_exempt(self):
-        files = [self.write(p, cfl.LIMIT * 3) for p in ("src/prefill/mmq/mmq.cuh", "src/vision/stb_image.h",
+        files = [self.write(p, cfl.LIMIT * 3) for p in ("src/kernels/cpu/ggml/ggml_quants.c", "src/vision/stb_image.h",
                                                         "tools/ggufq.py", "include/basalt/ggml/deep/er.h")]
         self.assertEqual(cfl.problems(self.root, files + PRESENT, LICENSES), [])
 
@@ -69,9 +70,11 @@ class Limit(unittest.TestCase):
         self.assertEqual(len(found), 2)
 
     def test_basalt_files_in_a_vendored_directory_keep_the_limit(self):
-        own = sorted(cfl.OWN)[0]
+        own = "include/basalt/ggml/ours.hpp"
         self.write(own, cfl.LIMIT + 1)
-        self.assertEqual(self.found(), [f"{own}: {cfl.LIMIT + 1} lines (the limit is {cfl.LIMIT})"])
+        with mock.patch.object(cfl, "OWN", frozenset({own})):
+            found = self.found(own)
+        self.assertEqual(found, [f"{own}: {cfl.LIMIT + 1} lines (the limit is {cfl.LIMIT})"])
 
     def test_a_vendored_path_the_licence_file_does_not_name_fails(self):
         gone = cfl.VENDORED[0]

@@ -32,7 +32,7 @@ def report(name, ok, *details):
 
 
 def row(odd=False):
-    r = {"submitter": "tester", "date": "2026-10-24", "commit": "abc1234", "preset": "community-1", "model": "Qwen3.8-Flash-Next",
+    r = {"submitter": "tester", "date": "2026-10-24", "commit": "abc1234", "preset": "community-1", "model": "Muse-Glimmer-1.5-30B",
          "gpus": [{"name": "RTX 5090", "vram_gib": 32, "power_w": 400, "pcie": "5.0 x16", "h2d_gbps": 55.3, "sm_mhz": 2910, "mem_mhz": 14001},
                   {"name": "RTX 5060 Ti", "vram_gib": 16, "power_w": 180, "pcie": "5.0 x8", "h2d_gbps": 27.9, "sm_mhz": 2572, "mem_mhz": 14001}],
          "ram_gib": 64, "cpu": "Test CPU 9, 16 cores", "ram_gbps": 78.2, "os": "Linux", "quant": "NVFP4", "kv": "int8",
@@ -115,8 +115,8 @@ with tempfile.TemporaryDirectory() as d:
                "300000000000000000000,100000000000000000000", "+3,1", "3e0,1e0", "+.3E+1,10e-1", "3e-300,1e-300")]
     ratio_paths = [apply_layout(c, r) for r in ratios]
     report("equivalent shares update one file", len(set(ratio_paths)) == 1 and
-           all(cb.row_id(r) == "d73552012755" and cb.same_setup(r, ratios[0]) for r in ratios) and
-           os.path.basename(ratio_paths[0]) == "d73552012755.json" and
+           all(cb.row_id(r) == "5d41d0bb5fcf" and cb.same_setup(r, ratios[0]) for r in ratios) and
+           os.path.basename(ratio_paths[0]) == "5d41d0bb5fcf.json" and
            json.loads(read(ratio_paths[0]))["engine_args"] == ratios[-1]["engine_args"] and check(c)[0] == 0, ratio_paths)
     distinct = [layout("split --gpu-share " + s) for s in ("1,3", "3.000000000000001,1")]
     distinct_paths = [apply_layout(c, r) for r in distinct]
@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # A file named by hardware alone can already have a mode and shares. Only that layout may update it.
     c = fresh(d)
-    legacy = "qwen3.8-flash-next/253ee53ee08e.json"
+    legacy = "muse-glimmer-1.5-30b/0ba3854df459.json"
     old = put(c, dict(layouts[-1], notes="unequal split", decode_tps=1.0), legacy)
     before = read(old)
     missing = subprocess.run([exe, "--apply", c, "plain"], capture_output=True, text=True)
@@ -158,7 +158,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # An id made with the literal weights still identifies exactly that ratio. No other file may claim it.
     c = fresh(d)
-    old = put(c, dict(ratios[2], notes="old split", decode_tps=1.0), "qwen3.8-flash-next/ca5ad92819bc.json")
+    old = put(c, dict(ratios[2], notes="old split", decode_tps=1.0), "muse-glimmer-1.5-30b/ab693c768230.json")
     before = read(old)
     report("a file named by unreduced shares still passes", check(c, "--fix")[0] == 0 and read(old) == before)
     other = apply_layout(c, distinct[0])
@@ -172,7 +172,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # A direct hit must not hide another valid filename for the same setup.
     aliases = [(ratios[0], cb.run_path(ratios[0])), (ratios[0], legacy),
-               (ratios[2], "qwen3.8-flash-next/ca5ad92819bc.json"), (ratios[3], "qwen3.8-flash-next/27f5cffaeb85.json")]
+               (ratios[2], "muse-glimmer-1.5-30b/ab693c768230.json"), (ratios[3], "muse-glimmer-1.5-30b/3783e5fee150.json")]
     for pair in [*combinations(aliases, 2), ((layouts[0], legacy), (layouts[0], cb.run_path(layouts[0])))]:
         c = fresh(d)
         for r, name in pair:
@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory() as d:
                len(before) == 2 and {p: read(p) for _, p in cb.list_runs(c)[0]} == before, list(before), conflict.stdout)
 
     c = fresh(d)
-    stray = put(c, dict(ratios[2], notes="unrelated"), "qwen3.8-flash-next/0123456789ab.json")
+    stray = put(c, dict(ratios[2], notes="unrelated"), "muse-glimmer-1.5-30b/0123456789ab.json")
     before = read(stray)
     current = apply_layout(c, ratios[0])
     report("a mismatched name cannot supply notes", read(stray) == before and "notes" not in json.loads(read(current)))
@@ -242,23 +242,23 @@ with tempfile.TemporaryDirectory() as d:
         if ok and same and ids[0] != ids[1]:   # one setup under two ids: the checker names the clash
             code, out = check(fresh(d, row(), other))
             ok = code == 1 and "same submitter, model, quant and hardware as" in out
-        elif ok and not same:
+        elif ok and not same and other["model"] in cb.MODELS:   # the checker refuses a model the engine does not serve
             ok = check(fresh(d, row(), other))[0] == 0
         report(f"setup rule: {name}", ok, ran.stdout, ids)
 
     # a file the checker refuses
     good = row()
     c = fresh(d, good)
-    cb.write_text(os.path.join(c, cb.RUNS_DIR, "qwen3.8-flash-next", "0123456789ab.json"), cb.canonical_row(good))   # another id, same content
+    cb.write_text(os.path.join(c, cb.RUNS_DIR, "muse-glimmer-1.5-30b", "0123456789ab.json"), cb.canonical_row(good))   # another id, same content
     code, out = check(c)
-    report("a name that is not the content's id", code == 1 and "belongs at runs/qwen3.8-flash-next/" + cb.row_id(good) in out, out)
+    report("a name that is not the content's id", code == 1 and "belongs at runs/muse-glimmer-1.5-30b/" + cb.row_id(good) in out, out)
     c = fresh(d)
     put(c, good, "wrong-folder/" + cb.row_id(good) + ".json")
     code, out = check(c)
     report("a folder that is not the model's slug", code == 1 and "belongs at" in out, out)
     c = fresh(d, good)
     cb.write_text(os.path.join(c, cb.RUNS_DIR, "notes.txt"), "x")
-    os.makedirs(os.path.join(c, cb.RUNS_DIR, "qwen3.8-flash-next", "sub"))
+    os.makedirs(os.path.join(c, cb.RUNS_DIR, "muse-glimmer-1.5-30b", "sub"))
     code, out = check(c)
     report("a stray file or folder", code == 1 and "notes.txt" in out and "sub" in out, out)
     c = fresh(d, good)
@@ -280,8 +280,8 @@ with tempfile.TemporaryDirectory() as d:
     cb.write_text(os.path.join(c, cb.PRESET_FILE), '{"preset": ""}\n')
     report("an empty preset", check(c)[0] == 1)
     c = fresh(d, good)
-    cb.write_text(os.path.join(c, cb.RUNS_DIR, "qwen3.8-flash-next", "x.json"), "{")
-    cb.write_text(os.path.join(c, cb.RUNS_DIR, "qwen3.8-flash-next", "00000000000a.json"), "{")
+    cb.write_text(os.path.join(c, cb.RUNS_DIR, "muse-glimmer-1.5-30b", "x.json"), "{")
+    cb.write_text(os.path.join(c, cb.RUNS_DIR, "muse-glimmer-1.5-30b", "00000000000a.json"), "{")
     report("a file that is not JSON", "not valid JSON" in check(c)[1])
     c = fresh(d, good)
     p = os.path.join(c, cb.RUNS_DIR, cb.run_path(good))
@@ -296,11 +296,11 @@ with tempfile.TemporaryDirectory() as d:
         else:
             r[key] = bad
         c = fresh(d)
-        put(c, r, "qwen3.8-flash-next/" + cb.row_id(r) + ".json")
+        put(c, r, "muse-glimmer-1.5-30b/" + cb.row_id(r) + ".json")
         code, out = check(c)
         report(f"bad {key}={bad}", code == 1 and key in out, out)
-    for model, kv in (("Qwen3.8-Flash-Next", "int8"), ("Qwen3.8-27B", "int8"), ("DeepSeek-V4.1-Flash", "fp8+fp4"),
-                      ("Hy4-flash", "fp16"), ("Hy4-flash", "fp8"), ("Inkling-2-Mini", "fp16"), ("Inkling-2-Mini", "fp8")):
+    for model, kv in (("Muse-Glimmer-1.5-30B", "fp16"), ("Muse-Glimmer-1.5-30B", "fp8"), ("Muse-Glimmer-1.5-30B", "int8"),
+                      ("Muse-Glimmer-1.5-30B", "nvfp4")):
         r = row()
         r["model"], r["kv"] = model, kv
         report(f"good {model}/{kv}", check(fresh(d, r))[0] == 0)

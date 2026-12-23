@@ -348,7 +348,7 @@ bool ModelFile::open(const std::string& path, std::string& err, bool allow_parts
     if (h.version != kModelVersion && h.version != kModelVersionV2) {
         err = path + ": .basalt version " + std::to_string(h.version) + ", this build reads versions " +
               std::to_string(kModelVersionV2) + " and " + std::to_string(kModelVersion) +
-              (h.version < kModelVersionV2 ? "; upgrade it with tools/migrations/basalt_v1_to_v2.py" : "");
+              (h.version < kModelVersionV2 ? "; write it again with tools/convert/convert.py" : "");
         return false;
     }
     if (h.part != 0) { err = name + ": not part 1"; return false; }

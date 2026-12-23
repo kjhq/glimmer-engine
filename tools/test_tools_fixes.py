@@ -56,7 +56,7 @@ class TestCommunityCalibrate(unittest.TestCase):
             sha0 = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
             self.assertEqual(cal.base_tree(sha0, str(repo)), {})
 
-            run_rel = "docs/community/runs/hy4-flash/0123456789ab.json"
+            run_rel = "docs/community/runs/muse-glimmer-1.5-30b/0123456789ab.json"
             (repo / run_rel).parent.mkdir(parents=True)
             (repo / run_rel).write_text('{"ok": 1}\n', encoding="utf-8")
             subprocess.run(["git", "add", run_rel], cwd=repo, check=True)
@@ -66,18 +66,18 @@ class TestCommunityCalibrate(unittest.TestCase):
 
         fetched = []
         changed = [
-            ("docs/community/runs/hy4-flash/0123456789ab.json", "added"),
-            ("docs/community/runs/hy4-flash/fedcba987654.json", "removed"),
+            ("docs/community/runs/muse-glimmer-1.5-30b/0123456789ab.json", "added"),
+            ("docs/community/runs/muse-glimmer-1.5-30b/fedcba987654.json", "removed"),
             ("README.md", "modified"),
         ]
         got = cal.head_files_at("abc123", changed, fetch_fn=lambda p, s: fetched.append((p, s)) or "{}")
-        self.assertEqual(got, {"docs/community/runs/hy4-flash/0123456789ab.json": "{}"})
-        self.assertEqual(fetched, [("docs/community/runs/hy4-flash/0123456789ab.json", "abc123")])
+        self.assertEqual(got, {"docs/community/runs/muse-glimmer-1.5-30b/0123456789ab.json": "{}"})
+        self.assertEqual(fetched, [("docs/community/runs/muse-glimmer-1.5-30b/0123456789ab.json", "abc123")])
 
     def test_main_uses_current_run_gate_signature(self):
         base = gate.read_tree(ROOT / "docs" / "community", "runs")
         base = {"docs/community/" + k: v for k, v in base.items()}
-        sample = json.loads(next(v for v in base.values() if json.loads(v)["model"] == "Qwen3.8-Flash-Next"
+        sample = json.loads(next(v for v in base.values() if json.loads(v)["model"] == "Muse-Glimmer-1.5-30B"
                                  and json.loads(v)["gpus"][0]["name"] == "RTX 5090" and len(json.loads(v)["gpus"]) == 1))
         sample["submitter"] = "caluser"
         sample["commit"] = "0123456789"
@@ -306,38 +306,17 @@ class TestBatchIdentity(unittest.TestCase):
 
 
 class TestGreedyIdentity(unittest.TestCase):
-    def _make_pack(self, path: Path, arch: str) -> None:
-        w = mf.ModelWriter(str(path))
-        w.add_bytes("meta", json.dumps({"version": 2, "gguf_kv": {"general.architecture": arch}}).encode())
-        w.close()
+    def test_flags_after_the_dashes_replace_the_defaults(self):
+        args = gi.build_args("m.basalt", ["--max-context", "4096"])
+        self.assertEqual(args[:2], ["--model", "m.basalt"])
+        self.assertEqual(args.count("--max-context"), 1)
+        self.assertEqual(args[args.index("--max-context") + 1], "4096")
 
-    def test_model_aware_flags(self):
-        with tempfile.TemporaryDirectory() as d:
-            for arch, expect_pinned in (("qwen4exp", True), ("deepseek41", False), ("hy_v4_flash", False),
-                                        ("inkling2", False), ("qwen35", False)):
-                p = Path(d) / f"{arch}.basalt"
-                self._make_pack(p, arch)
-                args = gi.build_args(str(p), [])
-                if expect_pinned:
-                    self.assertIn("--adapt-swaps", args, arch)
-                    self.assertIn("--peer-adapt-swaps", args, arch)
-                else:
-                    self.assertNotIn("--adapt-swaps", args, arch)
-                    self.assertNotIn("--peer-adapt-swaps", args, arch)
-            # Unknown/unreadable path omits qwen4exp-only flags and still honors explicit extra overrides.
-            other = gi.build_args(str(Path(d) / "missing.basalt"), ["--max-context", "4096"])
-            self.assertNotIn("--adapt-swaps", other)
-            self.assertEqual(other[other.index("--max-context") + 1], "4096")
-
-    def test_slots_flags_follow_the_flag_table(self):
-        """--short-read is Flash-Next's; a model the table does not list it for is never started with it."""
-        slots = gi.PINNED + gi.BASE_SLOTS
-        self.assertIn("--short-read", gi.for_arch(slots, "qwen4exp"))
-        for arch in ("mistral5", "deepseek41", None):
-            got = gi.for_arch(slots, arch)
-            self.assertNotIn("--short-read", got, arch)
-            self.assertNotIn("--adapt-swaps", got, arch)
-            self.assertEqual(got[got.index("--max-running") + 1], str(gi.SLOTS), arch)
+    def test_slots_run_starts_from_the_prompt_alone(self):
+        got = gi.set_args(["--model", "m.basalt", *gi.BASE_SLOTS], [])
+        self.assertEqual(got[got.index("--max-running") + 1], str(gi.SLOTS))
+        for flag in ("--spec", "--prompt-cache", "--conversation-cache-mib"):
+            self.assertEqual(got[got.index(flag) + 1], "0", flag)
 
 
 class TestChunkWindowAgreement(unittest.TestCase):
@@ -459,19 +438,17 @@ class TestPdlRoots(unittest.TestCase):
 class TestCheckIsaIsolation(unittest.TestCase):
     def test_dedicated_avx512_matches_msvc_and_ninja_paths(self):
         for ok in (
-            Path("build/CMakeFiles/kernels_cpu.dir/src/kernels/cpu/expert.cpp.o"),
-            Path("build/CMakeFiles/kernels_cpu.dir/src/kernels/cpu/expert.cpp.obj"),
-            Path("build/kernels_cpu.dir/Release/expert.obj"),
-            Path("build/kernels_cpu.dir/Debug/expert.obj"),
-            Path("build/kernels_cpu.dir/Release/iq_avx512.obj"),
-            Path("build/ggml_dots_avx512.dir/Release/ggml_cpu_dots.obj"),
-            Path("build/tools/vision/vision_core.dir/Release/gemm_cpu_avx512.obj"),
+            Path("build/CMakeFiles/kernels_cpu.dir/src/kernels/cpu/exl3_avx512.cpp.o"),
+            Path("build/CMakeFiles/kernels_cpu.dir/src/kernels/cpu/exl3_avx512.cpp.obj"),
+            Path("build/kernels_cpu.dir/Release/exl3_avx512.obj"),
+            Path("build/kernels_cpu.dir/Debug/exl3_avx512.obj"),
+            Path("build/kernels_cpu.dir/Release/stq_pair_avx512.obj"),
         ):
             self.assertTrue(isa.is_dedicated_avx512(ok), str(ok))
         for bad in (
             Path("build/kernels_cpu.dir/Release/native_expert.obj"),
-            Path("build/model_qwen4exp_prefill.dir/Release/shared_expert.obj"),
-            Path("build/other.dir/Release/expert.obj"),
+            Path("build/model_museglimmer_prefill.dir/Release/shared_expert.obj"),
+            Path("build/other.dir/Release/native_expert.obj"),
             Path("build/CMakeFiles/kernels_cpu.dir/src/kernels/cpu/pool.cpp.o"),
         ):
             self.assertFalse(isa.is_dedicated_avx512(bad), str(bad))
@@ -483,7 +460,7 @@ class TestCheckIsaIsolation(unittest.TestCase):
                 self.assertEqual(isa.main(["check_isa_isolation.py", d]), 1)
             self.assertIn("no object files", err.getvalue())
 
-            obj = Path(d) / "kernels_cpu.dir" / "Release" / "expert.obj"
+            obj = Path(d) / "kernels_cpu.dir" / "Release" / "exl3_avx512.obj"
             obj.parent.mkdir(parents=True)
             obj.write_bytes(b"fake")
 
@@ -495,7 +472,7 @@ class TestCheckIsaIsolation(unittest.TestCase):
                 self.assertEqual(isa.main(["check_isa_isolation.py", d]), 1)
             self.assertIn("invalid object", err.getvalue())
 
-            # EVEX in dedicated MSVC Release/expert.obj passes; EVEX in non-dedicated object fails.
+            # EVEX in dedicated MSVC Release/exl3_avx512.obj passes; EVEX in non-dedicated object fails.
             disasm = "0000000000000000 <my_avx512_kernel>:\n  10:\t62 f1 7d 48 6f 00 \tvmovdqa64 (%rax),%zmm0\n"
             fake_ok = subprocess.CompletedProcess([], 0, stdout=disasm, stderr="")
             with mock.patch.object(isa, "disassembler", return_value="fake-objdump"), \
@@ -522,8 +499,6 @@ def cmake_text(path):
 class TestCMakeInvariants(unittest.TestCase):
     def test_cmake_ordering_and_windows_settings(self):
         cmake = cmake_text(ROOT / "CMakeLists.txt")
-        self.assertLess(cmake.index("add_subdirectory(tools/vision)"),
-                        cmake.index("basalt_gpu_test(NAME hy4_encoder_parity COMMAND hy4_encoder_parity)"))
         self.assertLess(cmake.index("find_package(Python3 3.12 COMPONENTS Interpreter QUIET)"),
                         cmake.index("if(BASALT_STDIN_STOP_MODEL AND Python3_Interpreter_FOUND)"))
         self.assertIn(".venv/Scripts/python.exe", cmake)
@@ -532,10 +507,6 @@ class TestCMakeInvariants(unittest.TestCase):
         raw_add_tests = re.findall(r"^\s*add_test\((.*)\)$", cmake, re.M)
         self.assertEqual(len(raw_add_tests), 2)  # _basalt_labelled_test(${ARGN}) and model_layering (labelled cpu)
         self.assertIn("NAME model_layering", raw_add_tests[1])
-
-        vision = (ROOT / "tools" / "vision" / "CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn("/Zc:__cplusplus", vision)
-        self.assertIn("/Zc:preprocessor", vision)
 
 
 if __name__ == "__main__":

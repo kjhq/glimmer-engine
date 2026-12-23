@@ -15,9 +15,7 @@ import subprocess
 import sys
 
 # Objects built with AVX-512 flags on purpose; their kernels are reached through a run-time CPU check.
-AVX512_OBJECTS = ("iq_avx512", "iq_novbmi_avx512", "nvfp4_avx512", "mxfp4_avx512", "exl3_avx512", "stq_pair_avx512", "ggml_dots_avx512", "gemm_cpu_avx512", "src/kernels/cpu/expert.cpp")
-# Multi-config MSVC generators place src/kernels/cpu/expert.cpp at kernels_cpu.dir/<Config>/expert.obj.
-MSVC_EXPERT_OBJ = re.compile(r"(?:^|/)kernels_cpu\.dir/(?:[^/]+/)?expert\.obj$")
+AVX512_OBJECTS = ("exl3_avx512", "stq_pair_avx512")
 # EVEX-encoded instructions start with byte 0x62 in 64-bit mode, whatever registers they name.
 # A long instruction wraps onto continuation lines that carry no mnemonic, so the mnemonic is required.
 EVEX = re.compile(r"^\s*[0-9a-f]+:[\t ]+62 [0-9a-f ]*\t\s*[a-z]")
@@ -26,7 +24,7 @@ STATIC_INIT = re.compile(r"^\?\?__E|^_GLOBAL__sub_I_|^__cxx_global_var_init|^_GL
 
 def is_dedicated_avx512(obj):
     posix = obj.as_posix()
-    return any(k in posix for k in AVX512_OBJECTS) or bool(MSVC_EXPERT_OBJ.search(posix))
+    return any(k in posix for k in AVX512_OBJECTS)
 
 
 def disassembler():

@@ -28,21 +28,12 @@ DATA_NAMES = frozenset({"LICENSE", "THIRD_PARTY_LICENSES", ".gitignore", ".gitat
 VENDORED = (
     "include/basalt/ggml/",
     "src/kernels/cpu/ggml/",
-    "src/prefill/mmq/",
     "src/vision/stb_image.h",
-    "serve/models/deepseek41_encoding.py",
-    "serve/models/qwen4_encoding.py",
     "serve/web/marked.js",
     "tools/ggufq.py",
 )
 # Basalt's own files inside the vendored directories: the limit applies to them.
-OWN = frozenset({
-    "src/kernels/cpu/ggml/ggml_cpu_dispatch.cpp",
-    "src/kernels/cpu/ggml/ggml_mxfp4_neon.inc",
-    "src/kernels/cpu/ggml/ggml_mxfp8_neon.inc",
-    "src/kernels/cpu/ggml/ggml_nvfp4_neon.inc",
-    "src/prefill/mmq/mmq_host.cu",
-})
+OWN = frozenset()
 
 
 def kind(path: str) -> str | None:

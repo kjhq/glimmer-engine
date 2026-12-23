@@ -443,12 +443,7 @@ def repo_own():
 
 def test_repo_models_are_read_from_cmake_models():
     models = cp.builtin_models(REPO)
-    assert "qwen4exp" in models and len(models) == len(set(models))
-
-
-def test_repo_a_model_without_a_folder_shares_the_folder_of_the_model_it_is_built_from(repo_own):
-    assert repo_own.owner("src/models/qwen35/adapter.cpp") == {"qwen35", "qwen35moe"}
-    assert repo_own.owner("src/dense/model.cpp") == {"qwen35", "qwen35moe"}
+    assert "museglimmer" in models and len(models) == len(set(models))
 
 
 def test_repo_every_model_folder_adapter_belongs_to_a_built_model(repo_own):
@@ -457,13 +452,7 @@ def test_repo_every_model_folder_adapter_belongs_to_a_built_model(repo_own):
     assert folders
     for folder in folders:
         owner = repo_own.owner(f"src/models/{folder}/adapter.cpp")
-        assert owner and owner <= models and (folder in owner or folder not in models), folder
-
-
-def test_repo_files_shared_libraries_compile_out_of_model_folders_are_shared(repo_own):
-    text = (REPO / "cmake/core_libs.cmake").read_text()
-    for name in ("src/models/qwen4exp/kernels/dec_moe.cu", "src/models/mistral5/kernels/peer.cu"):
-        assert name in text and repo_own.owner(name) is cp.SHARED
+        assert folder in models and (owner is cp.SHARED or folder in owner), folder
 
 
 def test_repo_ci_files_and_models_cmake_build_everything(repo_own):
@@ -479,17 +468,11 @@ def test_repo_every_cmake_referenced_path_under_src_models_is_a_file_or_folder_t
 
 
 @pytest.mark.parametrize("path", [
-    "assets/basalt-lockup-light.png",       # read by the hy4flash and inkling2 vision CPU tests
     "tools/check_model_layering.sh",        # run by the model_layering test
 ])
 def test_repo_a_file_cmake_names_under_assets_and_tools_builds(repo_own, path):
     plan = cp.classify([path], repo_own)
     assert plan.shared or plan.models, path
-
-
-def test_repo_the_lockup_image_belongs_to_the_models_whose_tests_read_it(repo_own):
-    plan = cp.classify(["assets/basalt-lockup-light.png"], repo_own)
-    assert plan.models == {"hy4flash", "inkling2"} and not plan.shared
 
 
 @pytest.mark.parametrize("path", [

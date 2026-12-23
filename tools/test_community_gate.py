@@ -23,10 +23,19 @@ BASE_ROWS = {k: json.loads(v) for k, v in BASE.items()}
 
 
 def good_row(**kw):
-    r = copy.deepcopy(next(x for x in BASE_ROWS.values() if x["model"] == "Qwen3.8-Flash-Next" and x["gpus"][0]["name"] == "RTX 5090"
+    r = copy.deepcopy(next(x for x in BASE_ROWS.values() if x["model"] == "Muse-Glimmer-1.5-30B" and x["gpus"][0]["name"] == "RTX 5090"
                            and len(x["gpus"]) == 1 and x["quant"] == "NVFP4"))
     r.update(submitter="newuser", commit="0123456789", quant="NVFP4", notes="single RTX 5090, 0 SSD spill")
     r["gpus"][0]["power_w"] = 450   # a different setup from the earlier rows
+    r.update(kw)
+    return r
+
+
+def two_cards(**kw):
+    """A new row of the two-card setup the base rows hold (2x RTX 5060 Ti)."""
+    r = copy.deepcopy(next(x for x in BASE_ROWS.values() if [g["name"] for g in x["gpus"]] == ["RTX 5060 Ti"] * 2))
+    r.update(submitter="newuser", commit="0123456789", notes="two cards")
+    r["gpus"][0]["power_w"] = 170
     r.update(kw)
     return r
 
@@ -179,8 +188,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(run([good_row(notes="LOSSY run")]).status, "fail")
         self.assertEqual(run([good_row(engine_args="--gpu 0 --max-context 66661 --kv int8 --draft-off 1")]).status, "fail")
         self.assertEqual(run([good_row(engine_args="--gpu 0 --max-context 66661 --kv int8")]).status, "pass")
-        cards = good_row(engine_args="--gpu 0,1 --gpu-mode peer --gpu-share 3,1 --max-context 66661 --kv int8")
-        cards["gpus"] *= 2
+        cards = two_cards(engine_args="--gpu 0,1 --gpu-mode split --gpu-share 3,1 --max-context 66661 --kv int8")
         self.assertEqual(run([cards]).status, "pass")
         self.assertEqual(run([dict(cards, engine_args="--gpu 0,1 --gpu-mode auto --max-context 66661 --kv int8")]).status, "fail")
         self.assertEqual(run([good_row(preset="mine")]).status, "fail")
@@ -213,7 +221,7 @@ class Gate(unittest.TestCase):
                 self.assertEqual(run([other]).status, "fail")
         fake = dict(single, engine_args="--gpu 0,1 --gpu-mode split --gpu-share 3,1")
         self.assertEqual(run([single, fake]).status, "fail")
-        two = dict(single, gpus=single["gpus"] * 2, engine_args="--gpu 3, 1 --gpu-mode split --gpu-share 3, 1")
+        two = dict(two_cards(), engine_args="--gpu 3, 1 --gpu-mode split --gpu-share 3, 1")
         self.assertEqual(run([two]).status, "pass")
         for legacy in (dict(two, engine_args="--gpu 0,1"), {k: v for k, v in two.items() if k != "engine_args"}):
             self.assertEqual(run([legacy]).status, "pass")
@@ -297,7 +305,7 @@ class Gate(unittest.TestCase):
         text = cb.canonical_row(r)
         right = path_of(r)
         for name, path in (("id", right.rsplit("/", 1)[0] + "/0123456789ab.json"),
-                           ("folder", right.replace("qwen3.8-flash-next", "qwen3.8-27b"))):
+                           ("folder", right.replace("muse-glimmer-1.5-30b", "muse-glimmer-9b"))):
             with self.subTest(name=name):
                 g = run_files({path: text}, [(path, "added")])
                 self.assertEqual(g.status, "fail")
@@ -341,7 +349,8 @@ class Gate(unittest.TestCase):
 
     def test_multi_row_pr_cannot_chain_band(self):
         peers = [x["decode_tps"] for x in BASE_ROWS.values()
-                 if x["model"] == "Qwen3.8-Flash-Next" and x["gpus"][0]["name"] == "RTX 5090" and len(x["gpus"]) == 1]
+                 if x["model"] == "Muse-Glimmer-1.5-30B" and x["gpus"][0]["name"] == "RTX 5070 Ti" and len(x["gpus"]) == 1]
+        card = [dict(good_row()["gpus"][0], name="RTX 5070 Ti")]   # hi * BAND stays under the decode cap
         hi = max(peers)
         lo = min(peers)
         # Step 1 sits inside [lo/BAND, hi*BAND]; step 2 exceeds hi*BAND but would pass step1*BAND if PR rows chained.
@@ -349,14 +358,14 @@ class Gate(unittest.TestCase):
         step2 = round(min(gate.CAP_DECODE - 1, hi * gate.BAND * 1.4), 1)
         self.assertGreater(step2, hi * gate.BAND)
         self.assertLessEqual(step2, step1 * gate.BAND)
-        g_up = run([good_row(quant="Q1", decode_tps=step1), good_row(quant="Q2", decode_tps=step2)])
+        g_up = run([good_row(gpus=card, quant="Q1", decode_tps=step1), good_row(gpus=card, quant="Q2", decode_tps=step2)])
         self.assertEqual(g_up.status, "fail")
         # Same check downward.
         down1 = round(lo / 2.0, 2)
         down2 = round(lo / (gate.BAND * 1.4), 2)
         self.assertLess(down2, lo / gate.BAND)
         self.assertGreaterEqual(down2, down1 / gate.BAND)
-        g_dn = run([good_row(quant="Q3", decode_tps=down1), good_row(quant="Q4", decode_tps=down2)])
+        g_dn = run([good_row(gpus=card, quant="Q3", decode_tps=down1), good_row(gpus=card, quant="Q4", decode_tps=down2)])
         self.assertEqual(g_dn.status, "fail")
         # Two rows for an unseen GPU must both require human review rather than comparing against each other.
         r1 = good_row(quant="Q5")

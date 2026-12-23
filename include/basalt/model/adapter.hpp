@@ -689,8 +689,6 @@ public:
         const char* name = "";
         void (*split)(const char* text, size_t size, std::vector<size_t>& ends) = nullptr;
         bool ignore_merges = false;
-        /// SentencePiece's BPE with byte fallback (program::Tokenizer::set_sentencepiece).
-        bool sentencepiece = false;
     };
     virtual PreTokenizer pretokenizer() const = 0;
     /// Every pre-tokenizer the model's packs may name (the pack's tokenizer.json says which); the first one is `pretokenizer()`.

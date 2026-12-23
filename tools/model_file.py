@@ -27,7 +27,7 @@ import struct
 MAGIC = b"BASALTMF"
 VERSION = 3                                    # what a writer writes for a pack in parts
 LEGACY_VERSION = 2                             # what a writer writes for a pack of one file
-MIGRATION = "tools/migrations/basalt_v1_to_v2.py"
+CONVERTER = "tools/convert/convert.py"
 SECTION_ALIGN = 2 << 20
 HEADER_BYTES = 64 << 10
 TENSOR_ALIGN = 4096                            # inside the `gguf` section
@@ -341,7 +341,7 @@ class ModelFile:
         if magic != MAGIC:
             raise ValueError(f"{path}: not a .basalt model file")
         if version not in versions:
-            hint = f"; upgrade it with {MIGRATION}" if version < LEGACY_VERSION else ""
+            hint = f"; write it again with {CONVERTER}" if version < LEGACY_VERSION else ""
             raise ValueError(f"{path}: .basalt version {version}, this build reads versions {LEGACY_VERSION} and {VERSION}{hint}")
         if part != 0:
             raise ValueError(f"{label}: not part 1")
@@ -423,7 +423,7 @@ class ModelFile:
 # ---------------------------------------------------------------------------------------------------------------- parts
 
 def stem_of(path: str) -> str:
-    """The pack's name without its part number and extension: DeepSeek-V4.1-Flash-1214-01.basalt -> DeepSeek-V4.1-Flash-1214."""
+    """The pack's name without its part number and extension: Muse-Glimmer-1.5-30B-01.basalt -> Muse-Glimmer-1.5-30B."""
     name = os.path.basename(path)
     if name.endswith(FIRST_SUFFIX):
         return name[:-len(FIRST_SUFFIX)]

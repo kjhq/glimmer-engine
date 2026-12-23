@@ -4,17 +4,15 @@
 The base is `llama-perplexity --kl-divergence-base`'s file (wikitext-2, 512-token chunks, second half scored). The
 engine runs as `--serve` with the model plus --ppl-base and --ppl-out; per chunk it reads the first half as a prompt
 and teacher-forces the rest through verify windows of T tokens (see the engine's ppl_gate.hpp). It sets --spec 5 and,
-when there are two visible GPUs, --gpu 0,1 --gpu-mode peer (--gpu-mode goes only with two or more cards, so a --gpu
-that names one card drops it). `--architecture qwen4exp` also disables adaptive swaps so placement stays
-fixed. Flags passed after the tool's options replace these defaults.
+when there are two visible GPUs, --gpu 0,1 --gpu-mode split (--gpu-mode goes only with two or more cards, so a --gpu
+that names one card drops it). Flags passed after the tool's options replace these defaults.
 
-  python3 tools/ppl_gate.py --model FILE.basalt --architecture qwen4exp|inkling2|other \
-                             --base base.kld --out DIR [--engine-bin BIN] [--chunks 20] [--t 3]
+  python3 tools/ppl_gate.py --model FILE.basalt --base base.kld --out DIR [--engine-bin BIN] [--chunks 20] [--t 3]
                              [--gpu 0 ...]
   python3 tools/ppl_gate.py --report DIR/rows.tsv          # summary of a finished run
   python3 tools/ppl_gate.py --base-stats base.kld          # what the base says alone: llama.cpp's perplexity
   python3 tools/ppl_gate.py --diff A/rows.tsv B/rows.tsv   # row by row: identical rows, largest NLL/KLD change
-  python3 tools/ppl_gate.py --model F --base B --out D --architecture other --chunks 1 --repeat 2
+  python3 tools/ppl_gate.py --model F --base B --out D --chunks 1 --repeat 2
       # one chunk scored twice in the same process: the spread between the passes answers in a minute whether a
       #   reused session restarts its recurrent state for every request (a nat says it does not)
 """
@@ -240,18 +238,16 @@ def run(a) -> int:
     first = n_ctx // 2
     model_path = Path(a.model)
     args = ["--model", str(model_path.resolve()), "--spec", "5"]
-    if a.architecture == "qwen4exp":
-        args += ["--adapt-swaps", "0", "--peer-adapt-swaps", "0"]
     args += ["--max-context", "4096"]
     # No conversation caching: each chunk must start from nothing (a reused prompt prefix would score rows
     # the engine did not read in this request), and a model whose session keeps no running state cannot
     # checkpoint at all - with caching on, serve fails the request with "this model keeps no checkpoint".
     args += ["--prompt-cache", "0"]
     if gpu_count() > 1:
-        args += ["--gpu", "0,1"]   # a model that only splits: add --gpu-mode split
+        args += ["--gpu", "0,1"]
     args = set_args(args, a.engine_args + ["--ppl-base", str(Path(a.base).resolve())])
     if "--gpu-mode" not in args and gpu_ids(args) > 1:
-        args += ["--gpu-mode", "peer"]      # one card refuses a mode: "a mode needs two or more"
+        args += ["--gpu-mode", "split"]      # one card refuses a mode: "a mode needs two or more"
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     rows = out / "rows.tsv"
@@ -341,8 +337,6 @@ def run(a) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--model", help="the .basalt file")
-    ap.add_argument("--architecture", choices=("qwen4exp", "inkling2", "other"),
-                    help="model architecture; selects architecture-specific measurement controls")
     ap.add_argument("--engine-bin", default=str(ENGINE_BIN) if ENGINE_BIN.is_file() else None,
                     help="the engine binary (default: bin/basalt in the repo)")
     ap.add_argument("--base")
@@ -369,8 +363,6 @@ def main() -> int:
     if a.base_stats:
         print(base_stats(a.base_stats))
         return 0
-    if not a.architecture:
-        ap.error("--architecture is required when running the gate")
     if not (a.model and a.base and a.out):
         ap.error("--model, --base and --out are required")
     if not a.engine_bin:

@@ -270,15 +270,12 @@ bool Tokenizer::load(std::string_view vocab_json, std::string_view merges_txt, s
     raw_.clear();
     special_.clear();
     whole_.clear();
-    chars_.clear();
     merges_.clear();
     memo_.clear();
     memo_used_ = 0;
     memo_keys_.clear();
     memo_ids_.clear();
     std::fill(byte_id_, byte_id_ + 256, -1);
-    std::fill(spm_ascii_, spm_ascii_ + 128, -1);
-    spm_space_id_ = -1;
     (void) tokenizer::cpt_flag_table();   // built here, not on the first request
 
     std::vector<int8_t> types;
@@ -363,54 +360,18 @@ bool Tokenizer::load(std::string_view vocab_json, std::string_view merges_txt, s
     }
     StringIdMap by_bytes;   // raw bytes -> id, load only
     by_bytes.reserve(have_count, raw_);
-    // a pure token wins a bytes collision with an impure one; sentencepiece's byte-fallback tokens stand apart (a byte's
-    // token in the tables is the character's)
+    // a pure token wins a bytes collision with an impure one
     auto type_of = [&](size_t id) { return id < types.size() ? (int) types[id] : -1; };
     for (size_t id = 0; id < raw_.size(); ++id) {
         if (!have[id]) continue;
-        if (spm_ && type_of(id) == 6) {   // <0xNN>: that byte
-            const std::string& t = raw_[id];
-            const auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
-            if (t.size() != 6 || t.compare(0, 3, "<0x") != 0 || t[5] != '>' || hex(t[3]) < 0 || hex(t[4]) < 0) {
-                err = "token_type.json: a byte-fallback token that is not <0xNN>";
-                return false;
-            }
-            raw_[id] = std::string(1, (char) (hex(t[3]) * 16 + hex(t[4])));
-            byte_id_[(uint8_t) raw_[id][0]] = (int32_t) id;
-            continue;
-        }
         bool fresh = false;
         int32_t* slot_id = by_bytes.try_emplace((int32_t) id, raw_, fresh);
         if (!fresh && have[id] == 2 && have[(size_t) *slot_id] != 2) *slot_id = (int32_t) id;
     }
-    if (spm_) {
-        for (int b = 0; b < 256; ++b)
-            if (byte_id_[b] < 0) { err = "sentencepiece vocabulary without a byte-fallback token for every byte"; return false; }
-        std::vector<int32_t> char_ids;
-        for (const StringIdMap::Slot& slot : by_bytes.slots) {   // the one-character entries a piece starts from
-            if (slot.id < 0) continue;
-            const int32_t id = slot.id;
-            const int ty = type_of((size_t) id);
-            const std::string_view bytes_of(raw_[(size_t) id]);
-            size_t i = 0;
-            if (ty == 3 || ty == 4 || bytes_of.empty()) continue;
-            (void) json::next_cp(bytes_of, i);
-            if (i == bytes_of.size()) {
-                char_ids.push_back(id);
-                if (bytes_of.size() == 1 && (uint8_t) bytes_of[0] < 0x80) spm_ascii_[(uint8_t) bytes_of[0]] = id;
-            }
-        }
-        chars_.reserve(char_ids.size(), raw_);
-        for (int32_t id : char_ids) chars_.emplace_unique(id, raw_);
-        spm_space_id_ = spm_ascii_[' '];
-        for (int b = 0; b < 128; ++b)
-            if (spm_ascii_[b] < 0) spm_ascii_[b] = byte_id_[b];
-    } else {
-        for (int b = 0; b < 256; ++b) {
-            const char c = (char) b;
-            const int32_t id = by_bytes.find(std::string_view(&c, 1), raw_);
-            if (id >= 0) byte_id_[b] = id;
-        }
+    for (int b = 0; b < 256; ++b) {
+        const char c = (char) b;
+        const int32_t id = by_bytes.find(std::string_view(&c, 1), raw_);
+        if (id >= 0) byte_id_[b] = id;
     }
 
     // merges.txt -> open-addressed table; a repeated pair keeps its last rank
@@ -575,82 +536,28 @@ bool Tokenizer::merge_piece(const uint8_t* p, size_t n, std::vector<int32_t>& ou
         const int32_t id = whole_.find(std::string_view((const char*) p, n), raw_);
         if (id >= 0) { out.push_back(id); return true; }
     }
-    if (spm_) {   // each character's entry, or its bytes' fallback tokens; U+2581 is a space
-        auto decode_spm = [&](auto&& emit) {
-            for (size_t i = 0; i < n;) {
-                const uint8_t b = p[i];
-                if (b < 0x80) {
-                    emit(spm_ascii_[b]);
-                    ++i;
-                } else if (b == 0xE2 && i + 2 < n && p[i + 1] == 0x96 && p[i + 2] == 0x81) {
-                    if (spm_space_id_ >= 0) {
-                        emit(spm_space_id_);
-                    } else {
-                        emit(byte_id_[0xE2]);
-                        emit(byte_id_[0x96]);
-                        emit(byte_id_[0x81]);
-                    }
-                    i += 3;
-                } else {
-                    size_t len = (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
-                    if (i + len > n) len = 1;
-                    const int32_t id = chars_.find(std::string_view((const char*) p + i, len), raw_);
-                    if (id >= 0) emit(id);
-                    else
-                        for (size_t j = 0; j < len; ++j) emit(byte_id_[p[i + j]]);
-                    i += len;
-                }
-            }
-        };
-        if (n == 1 && p[0] < 0x80) {
-            out.push_back(spm_ascii_[p[0]]);
-            return true;
-        }
-        if (n <= kScanMaxSymbols) {
-            int32_t sym[kScanMaxSymbols];
-            size_t count = 0;
-            decode_spm([&](int32_t id) { sym[count++] = id; });
-            if (count == 0) return true;
-            if (count == 1) { out.push_back(sym[0]); return true; }
-            merge_scan(sym, count, out);
-            return true;
-        }
-        sym_.resize(n);
-        int32_t* dst = sym_.data();
-        size_t count = 0;
-        decode_spm([&](int32_t id) { dst[count++] = id; });
-        sym_.resize(count);
-        n = count;
-        if (n == 0) return true;
-        if (n == 1) { out.push_back(sym_[0]); return true; }
-        if (n <= kScanMaxSymbols) {
-            merge_scan(sym_.data(), n, out);
-            return true;
-        }
-    } else {
-        if (n == 1) {
-            const int32_t id = byte_id_[p[0]];
-            if (id < 0) { err = "a byte has no token in the vocabulary"; return false; }
-            out.push_back(id);
-            return true;
-        }
-        if (n <= kScanMaxSymbols) {
-            int32_t sym[kScanMaxSymbols];
-            for (size_t i = 0; i < n; ++i) {
-                const int32_t id = byte_id_[p[i]];
-                if (id < 0) { err = "a byte has no token in the vocabulary"; return false; }
-                sym[i] = id;
-            }
-            merge_scan(sym, n, out);
-            return true;
-        }
-
-        sym_.resize(n);
+    if (n == 1) {
+        const int32_t id = byte_id_[p[0]];
+        if (id < 0) { err = "a byte has no token in the vocabulary"; return false; }
+        out.push_back(id);
+        return true;
+    }
+    if (n <= kScanMaxSymbols) {
+        int32_t sym[kScanMaxSymbols];
         for (size_t i = 0; i < n; ++i) {
             const int32_t id = byte_id_[p[i]];
             if (id < 0) { err = "a byte has no token in the vocabulary"; return false; }
-            sym_[i] = id;
+            sym[i] = id;
         }
+        merge_scan(sym, n, out);
+        return true;
+    }
+
+    sym_.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        const int32_t id = byte_id_[p[i]];
+        if (id < 0) { err = "a byte has no token in the vocabulary"; return false; }
+        sym_[i] = id;
     }
     // a long piece: a linked list of symbols and a min-heap of (rank, position); a stale entry is skipped
     auto greater = [](const HeapItem& a, const HeapItem& b) { return a.rank != b.rank ? a.rank > b.rank : a.pos > b.pos; };
@@ -728,16 +635,10 @@ bool Tokenizer::encode_plain(std::string_view text, std::vector<int32_t>& out, s
         begin = end;
         if (n == 0) continue;
         if (n == 1) {
-            if (!spm_) {
-                const int32_t id = byte_id_[(uint8_t) p[0]];
-                if (id < 0) { err = "a byte has no token in the vocabulary"; return false; }
-                out.push_back(id);
-                continue;
-            }
-            if ((uint8_t) p[0] < 0x80) {
-                out.push_back(spm_ascii_[(uint8_t) p[0]]);
-                continue;
-            }
+            const int32_t id = byte_id_[(uint8_t) p[0]];
+            if (id < 0) { err = "a byte has no token in the vocabulary"; return false; }
+            out.push_back(id);
+            continue;
         }
         const bool memoable = n <= kMemoMaxPiece;
         uint64_t h = 0;
