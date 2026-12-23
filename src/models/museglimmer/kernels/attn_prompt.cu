@@ -4,22 +4,22 @@
 // without a block barrier a tile. Over fp16 tiles of 32 keys there is no producer: 12 warps compute, three a scheduler, and
 // the first lane issues the copies between its own tiles. A block takes the query heads of one key/value head over a run of
 // positions: its rows are (head, position) pairs, head-major, 16 a warp. Blocks are grouped by key/value head so concurrent
-// blocks share the same cache stream in L2. Long global quantized prompts dequantize the layer's cache once into a stream-ordered contiguous
-// fp16 buffer and run the direct fp16 tile path over the same tile width, giving the same bits as inline conversion.
+// blocks share the same cache stream in L2. Long global E4M3 and NVFP4 prompts dequantize the layer's cache once into a
+// contiguous fp16 buffer and run the direct fp16 tile path over the same tile width, giving the same bits as inline
+// conversion. An int8 cache has its own kernel (attn_prompt_i8.cu).
 // The m16n8k16 fragment use (the scores' accumulators reused as the probabilities' A fragments, keys and values through
 // ldmatrix) follows FlashAttention-2 as llama.cpp's fattn-mma-f16 lays it out (MIT). The softmax is online, in fp32,
 // base 2 (the hardware's ex2); a row's output is multiplied by sigmoid of its gate as it is stored.
 #include "basalt/kernels/pdl.hpp"
 #include "basalt/models/museglimmer/kernels.hpp"
+#include "attn_prompt.cuh"
 #include "kv_fp4.cuh"
 
-#include <cuda.h>
 #include <cuda_fp16.h>
 #include <cuda_fp8.h>
 #include <cuda_runtime.h>
 
 #include <algorithm>
-#include <cstring>
 #include <stdexcept>
 #include <string>
 
@@ -30,7 +30,6 @@ namespace bk = basalt::kernels;
 constexpr int HD = kHeadDim;
 constexpr float kLog2e = 1.4426950408889634f;
 
-__device__ __forceinline__ unsigned su32(const void* p) { return (unsigned) __cvta_generic_to_shared(p); }
 __device__ __forceinline__ void ldsm4(unsigned& r0, unsigned& r1, unsigned& r2, unsigned& r3, const void* p) {
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n"
                  : "=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3) : "r"(su32(p)));
@@ -61,41 +60,6 @@ __device__ __forceinline__ float ex2(float x) {
     asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x));
     return y;
 }
-__device__ __forceinline__ void bar_init(uint64_t* b, unsigned n) {
-    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" ::"r"(su32(b)), "r"(n));
-}
-__device__ __forceinline__ void bar_expect(uint64_t* b, unsigned bytes) {
-    asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;\n" ::"r"(su32(b)), "r"(bytes) : "memory");
-}
-__device__ __forceinline__ void bar_arrive(uint64_t* b) {
-    asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];\n" ::"r"(su32(b)) : "memory");
-}
-__device__ __forceinline__ void bar_wait(uint64_t* b, unsigned parity) {
-    asm volatile(
-        "{\n .reg .pred p;\n W: mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\n @!p bra W;\n}\n" ::"r"(su32(b)),
-        "r"(parity)
-        : "memory");
-}
-// a box of the map at (c0, c1, c2) into shared memory, its bytes counted on b
-__device__ __forceinline__ void tma3(void* dst, const void* map, int c0, int c1, int c2, uint64_t* b) {
-    asm volatile("cp.async.bulk.tensor.3d.shared::cta.global.tile.mbarrier::complete_tx::bytes"
-                 " [%0], [%1, {%2, %3, %4}], [%5];\n" ::"r"(su32(dst)),
-                 "l"(map), "r"(c0), "r"(c1), "r"(c2), "r"(su32(b))
-                 : "memory");
-}
-__device__ __forceinline__ void tma2(void* dst, const void* map, int c0, int c1, uint64_t* b) {
-    asm volatile("cp.async.bulk.tensor.2d.shared::cta.global.tile.mbarrier::complete_tx::bytes"
-                 " [%0], [%1, {%2, %3}], [%4];\n" ::"r"(su32(dst)),
-                 "l"(map), "r"(c0), "r"(c1), "r"(su32(b))
-                 : "memory");
-}
-
-// A tensor map as a kernel argument (as fp4_dense.cu: the bytes at the alignment the hardware needs)
-struct alignas(64) MapArg {
-    unsigned long long w[16];
-};
-static_assert(sizeof(MapArg) == sizeof(CUtensorMap), "a map argument is the map's size");
-
 // A tile of kKeys rows of HD halves in shared memory: two [kKeys][64] halves of the columns, each in the 128-byte swizzle
 // the tensor copies write (a row's 16-byte pieces in the order of their index xor the row's index mod 8), so the
 // ldmatrix reads of 8 rows find 8 different banks.
@@ -124,7 +88,7 @@ __device__ __forceinline__ void stage_kv_to_fp16_body(const uint8_t* __restrict_
         const uint32_t codes = *reinterpret_cast<const uint32_t*>(src + h * kRowB + 4 * g8);
         const uint8_t sc = src[n_kv * kRowB + h * (HD / kKvGroup4) + (g8 >> 1)];
         out = kv4_decode8(codes, sc);
-    } else if constexpr (KF == (int) KvType::F8) {
+    } else {
         const uint2 w2 = *reinterpret_cast<const uint2*>(src + h * HD + 8 * g8);
         const __half2 a0 = __half2(__nv_cvt_fp8x2_to_halfraw2((__nv_fp8x2_storage_t) (w2.x & 0xffffu), __NV_E4M3));
         const __half2 a1 = __half2(__nv_cvt_fp8x2_to_halfraw2((__nv_fp8x2_storage_t) (w2.x >> 16), __NV_E4M3));
@@ -132,23 +96,6 @@ __device__ __forceinline__ void stage_kv_to_fp16_body(const uint8_t* __restrict_
         const __half2 a3 = __half2(__nv_cvt_fp8x2_to_halfraw2((__nv_fp8x2_storage_t) (w2.y >> 16), __NV_E4M3));
         out = make_uint4(*reinterpret_cast<const unsigned*>(&a0), *reinterpret_cast<const unsigned*>(&a1),
                          *reinterpret_cast<const unsigned*>(&a2), *reinterpret_cast<const unsigned*>(&a3));
-    } else {
-        const uint2 w2 = *reinterpret_cast<const uint2*>(src + h * HD + 8 * g8);
-        const __half* scales = reinterpret_cast<const __half*>(src + n_kv * HD);
-        const __half sc = scales[h * (HD / kKvGroup) + (8 * g8) / kKvGroup];
-        const __half2 sc2 = __half2(sc, sc), bias = __half2(__ushort_as_half(0x6480), __ushort_as_half(0x6480));
-        const unsigned u0 = w2.x ^ 0x80808080u, u1 = w2.y ^ 0x80808080u;
-        unsigned q[4];
-        q[0] = __byte_perm(u0, 0x64646464u, 0x5140);
-        q[1] = __byte_perm(u0, 0x64646464u, 0x7362);
-        q[2] = __byte_perm(u1, 0x64646464u, 0x5140);
-        q[3] = __byte_perm(u1, 0x64646464u, 0x7362);
-#pragma unroll
-        for (int k = 0; k < 4; ++k) {
-            const __half2 v = __hmul2(__hsub2(*reinterpret_cast<const __half2*>(&q[k]), bias), sc2);
-            q[k] = *reinterpret_cast<const unsigned*>(&v);
-        }
-        out = make_uint4(q[0], q[1], q[2], q[3]);
     }
     *reinterpret_cast<uint4*>(dst) = out;
 }
@@ -164,6 +111,35 @@ __global__ void __launch_bounds__(256) stage_kv_to_fp16_kernel(const uint8_t* __
                               (int) threadIdx.x);
 }
 
+// The blocks of a chunk (blockIdx.x, grouped by kv head): the first `big` take 16 * warps / G positions each from the
+// chunk's end down, the rest `small` positions each from row `split` down (prompt_blocks, so the last wave is not a few
+// full blocks on a card otherwise idle).
+struct PromptBlocks {
+    int big, small, split;
+};
+// block b's kv head and positions [first, last]
+struct BlockRows {
+    int h, first, last;
+};
+__device__ __forceinline__ BlockRows block_rows(const PromptBlocks& a, int b, int n_kv, int rows, int per_big) {
+    BlockRows r;
+    int j;
+    const bool big = b < a.big;
+    if (big) {
+        const int big_per_h = a.big / n_kv;
+        r.h = b / big_per_h;
+        j = b - r.h * big_per_h;
+    } else {
+        const int small_per_h = (a.split + a.small - 1) / a.small;
+        const int rem = b - a.big;
+        r.h = rem / small_per_h;
+        j = rem - r.h * small_per_h;
+    }
+    const int top = big ? rows : a.split, per = big ? per_big : a.small;
+    r.last = top - 1 - j * per, r.first = max(0, top - (j + 1) * per);
+    return r;
+}
+
 struct PromptArgs {
     const float* q;
     int64_t pos0;
@@ -173,19 +149,14 @@ struct PromptArgs {
     SegKv kv;
     float* out;
     MapArg kmap, vmap;     // [cells][n_kv][HD] of the keys, of the values (fp16: halves, box 64 x 1 x kKeys; else bytes, 128)
-    MapArg ksmap, vsmap;   // int8/nvfp4: [cells][16] bytes from the cell's scales on (box 16 x kKeys)
-    // the blocks (blockIdx.x, grouped by kv head): the first `big` take 16 * kConsumers / G positions each from the
-    // chunk's end down, the rest `small` positions each from row `split` down (shape(), so the last wave is not a few
-    // full blocks on a card otherwise idle)
-    int big, small, split;
-    float* state;
-    int key_begin, key_end;   // absolute keys in this stage, [begin, end)
+    MapArg ksmap, vsmap;   // nvfp4: [cells][16] bytes from the cell's scales on (box 16 x kKeys)
+    PromptBlocks blocks;
 };
 
-constexpr int kConsumers = 7;   // a block's computing warps; one more stages (fp16) or fetches and converts (int8, E4M3, NVFP4)
+constexpr int kConsumers = 7;   // a block's computing warps; one more stages (fp16) or fetches and converts (E4M3, NVFP4)
 constexpr int kSelfWarps = 12;  // or, over fp16 tiles of 32 keys, all of a block's warps compute and the first lane stages
 
-// KF: the cache format (KvType); kKeys keys a tile, kStages fp16 tile stages, kRawStages raw ones (int8, E4M3, NVFP4)
+// KF: the cache format (KvType); kKeys keys a tile, kStages fp16 tile stages, kRawStages raw ones (E4M3, NVFP4)
 template <int KF, int kKeys, int kStages, int kRawStages>
 struct Cfg {
     static constexpr bool kDirect = KF == (int) KvType::F16;
@@ -193,21 +164,20 @@ struct Cfg {
     static constexpr int kCons = kSelf ? kSelfWarps : kConsumers;
     static constexpr int kThreads = (kSelf ? kCons : kCons + 1) * 32;
     static constexpr int kStage = 2 * kKeys * HD * 2;   // bytes: a tile's keys then its values (fp16, swizzled)
-    // a raw stage (int8, E4M3): the keys' codes, the values' codes, then (int8) each row's 16 bytes of scales
-    // (NVFP4: a row's codes are HD / 2 bytes, and like int8 each row takes 16 bytes of scales: 8 a head)
+    // a raw stage: the keys' codes, the values' codes, then (NVFP4: a row's codes are HD / 2 bytes) each row's 16 bytes of
+    // scales, 8 a head
     static constexpr int kRowB = KF == (int) KvType::N4 ? HD / 2 : HD;
     static constexpr int kRawCodes = 2 * kKeys * kRowB;
-    static constexpr int kRaw = kRawCodes + (KF == (int) KvType::I8 || KF == (int) KvType::N4 ? 2 * kKeys * 16 : 0);
+    static constexpr int kRaw = kRawCodes + (KF == (int) KvType::N4 ? 2 * kKeys * 16 : 0);
     static constexpr int kRawAt = kStages * kStage;
     static constexpr int kBarAt = kRawAt + (kDirect ? 0 : kRawStages * kRaw);
     static constexpr size_t smem() { return (size_t) kBarAt + (2 * kStages + kRawStages) * 8; }   // then the barriers
 };
 
-template <int KF, int kKeys, int kStages, int kRawStages, bool kSlabs>
+template <int KF, int kKeys, int kStages, int kRawStages>
 __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads, 1)
     attn_prompt_kernel(const __grid_constant__ PromptArgs a, int rows) {
     using C = Cfg<KF, kKeys, kStages, kRawStages>;
-    static_assert(!kSlabs || C::kSelf);
     static constexpr int KS = HD / 16, NT = HD / 8, NK = kKeys / 8;   // static: read inside lambdas (MSVC)
     extern __shared__ __align__(1024) uint8_t sm[];   // 1024: the swizzle's pattern is of the address
     uint64_t* full = reinterpret_cast<uint64_t*>(sm + C::kBarAt);   // a stage's tile in
@@ -219,28 +189,13 @@ __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads,
     const int G = sh.n_head / sh.n_kv, W = sh.window;
     const int tid = threadIdx.x, lane = tid & 31, wp = tid >> 5, g = lane >> 2, t = lane & 3;
     // the block's positions [first, last], grouped by kv head with the longest key runs first
-    const int b = blockIdx.x, n_kv = sh.n_kv;
-    const bool big = b < a.big;
-    int h, j;
-    if (big) {
-        const int big_per_h = a.big / n_kv;
-        h = b / big_per_h;
-        j = b - h * big_per_h;
-    } else {
-        const int small_per_h = (a.split + a.small - 1) / a.small;
-        const int rem = b - a.big;
-        h = rem / small_per_h;
-        j = rem - h * small_per_h;
-    }
-    const int top = big ? rows : a.split, per = big ? 16 * C::kCons / G : a.small;
-    const int last = top - 1 - j * per, first = max(0, top - (j + 1) * per);
+    const BlockRows at = block_rows(a.blocks, blockIdx.x, sh.n_kv, rows, 16 * C::kCons / G);
+    const int h = at.h, first = at.first, last = at.last;
     const int P = last - first + 1;                   // positions a block
     const int active = (P * G + 15) / 16;             // its consumers holding rows
     const int kmax = (int) a.pos0 + last, kmin = W > 0 ? max(0, (int) a.pos0 + first - W + 1) : 0;
-    const int begin = kSlabs ? a.key_begin : 0;
-    if (kSlabs && kmax < begin) return;
     const SegKv cache = a.kv;
-    const int t0 = (kSlabs ? begin : kmin) / kKeys, t1 = (kSlabs ? min(kmax, a.key_end - 1) : kmax) / kKeys;
+    const int t0 = kmin / kKeys, t1 = kmax / kKeys;
     if (tid == 0) {
         for (int s = 0; s < kStages; ++s) bar_init(full + s, C::kDirect ? 1 : 32), bar_init(empty + s, active);
         for (int s = 0; s < kRawStages; ++s) bar_init(rfull + s, 1);
@@ -249,7 +204,7 @@ __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads,
     __syncthreads();
     // a tile's first cell: a block's keys span less than a ring and a ring is whole tiles, so a tile is consecutive cells;
     // keys past the map's cells (the chunk's end) come in as zeros, keys of a tile outside [kmin, kmax] are written cells
-    const int cap = (int) cache.cap, kbase = kSlabs ? begin : kmin - kmin % cap;
+    const int cap = (int) cache.cap, kbase = kmin - kmin % cap;
     const auto cell0 = [&](int tile) {
         const int c = tile * kKeys - kbase;
         return c >= cap ? c - cap : c;
@@ -272,7 +227,7 @@ __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads,
         for (int i = 0; t0 + i <= t1; ++i) stage_tile(i);
         return;
     }
-    if constexpr (!C::kDirect) if (wp == kConsumers) {   // int8, E4M3, NVFP4: tile i's raw rows into raw stage i % kRawStages
+    if constexpr (!C::kDirect) if (wp == kConsumers) {   // E4M3, NVFP4: tile i's raw rows into raw stage i % kRawStages
                                                        // (lane 0), converted into stage i % kStages by the warp
         const auto fetch = [&](int i) {
             if (lane != 0) return;
@@ -281,7 +236,7 @@ __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads,
             bar_expect(rfull + r, C::kRaw);
             tma3(raw, &a.kmap, 0, h, c0, rfull + r);
             tma3(raw + kKeys * C::kRowB, &a.vmap, 0, h, c0, rfull + r);
-            if constexpr (KF == (int) KvType::I8 || KF == (int) KvType::N4) {
+            if constexpr (KF == (int) KvType::N4) {
                 tma2(raw + C::kRawCodes, &a.ksmap, 0, c0, rfull + r);
                 tma2(raw + C::kRawCodes + kKeys * 16, &a.vsmap, 0, c0, rfull + r);
             }
@@ -295,7 +250,7 @@ __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads,
                 if constexpr (KF == (int) KvType::N4) {   // the row's 4 code bytes of piece c, its group's scale byte
                     out = kv4_decode8(*reinterpret_cast<const uint32_t*>(raw + row * C::kRowB + 4 * c),
                                       raw[C::kRawCodes + row * 16 + h * (HD / kKvGroup4) + c / 2]);
-                } else if constexpr (KF == (int) KvType::F8) {
+                } else {
                     const uint2 w2 = *reinterpret_cast<const uint2*>(raw + row * HD + 8 * c);
                     const __half2 a0 = __half2(__nv_cvt_fp8x2_to_halfraw2((__nv_fp8x2_storage_t) (w2.x & 0xffffu), __NV_E4M3));
                     const __half2 a1 = __half2(__nv_cvt_fp8x2_to_halfraw2((__nv_fp8x2_storage_t) (w2.x >> 16), __NV_E4M3));
@@ -303,25 +258,6 @@ __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads,
                     const __half2 a3 = __half2(__nv_cvt_fp8x2_to_halfraw2((__nv_fp8x2_storage_t) (w2.y >> 16), __NV_E4M3));
                     out = make_uint4(*reinterpret_cast<const unsigned*>(&a0), *reinterpret_cast<const unsigned*>(&a1),
                                      *reinterpret_cast<const unsigned*>(&a2), *reinterpret_cast<const unsigned*>(&a3));
-                } else {
-                    const uint2 w2 = *reinterpret_cast<const uint2*>(raw + row * HD + 8 * c);
-                    // code c exactly as fp16 (0x6400 | (c ^ 0x80) is 1024 + c + 128), times the scale rounded once: the
-                    // product of an int8 and an fp16 is exact in fp32, so this is (float) c * scale rounded to fp16
-                    const __half* scales = reinterpret_cast<const __half*>(raw + C::kRawCodes + row * 16);
-                    const __half sc = scales[h * (HD / kKvGroup) + (8 * c) / kKvGroup];
-                    const __half2 sc2 = __half2(sc, sc), bias = __half2(__ushort_as_half(0x6480), __ushort_as_half(0x6480));
-                    const unsigned u0 = w2.x ^ 0x80808080u, u1 = w2.y ^ 0x80808080u;
-                    unsigned q[4];
-                    q[0] = __byte_perm(u0, 0x64646464u, 0x5140);
-                    q[1] = __byte_perm(u0, 0x64646464u, 0x7362);
-                    q[2] = __byte_perm(u1, 0x64646464u, 0x5140);
-                    q[3] = __byte_perm(u1, 0x64646464u, 0x7362);
-#pragma unroll
-                    for (int k = 0; k < 4; ++k) {
-                        const __half2 v = __hmul2(__hsub2(*reinterpret_cast<const __half2*>(&q[k]), bias), sc2);
-                        q[k] = *reinterpret_cast<const unsigned*>(&v);
-                    }
-                    out = make_uint4(q[0], q[1], q[2], q[3]);
                 }
                 const int part = row >= kKeys, rr = row - part * kKeys;
                 *reinterpret_cast<uint4*>(kt + part * kKeys * HD + sw<kKeys>(rr, 8 * c)) = out;
@@ -366,21 +302,6 @@ __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads,
 #pragma unroll
     for (int i = 0; i < NT; ++i) o[i][0] = o[i][1] = o[i][2] = o[i][3] = 0.f;
     float m[2] = {-INFINITY, -INFINITY}, l[2] = {0.f, 0.f};
-    // The same block owns the same rows on every slab. Resume the four lane sums separately, before qsum.
-    if (begin > 0) {
-#pragma unroll
-        for (int e = 0; e < 2; ++e)
-            if (rok[e] && rhi[e] >= begin) {
-                const size_t row = (size_t) rrow[e] * sh.n_head + rhead[e];
-                const float2 ml = *reinterpret_cast<const float2*>(a.state + (row * 4 + t) * 2);
-                m[e] = ml.x, l[e] = ml.y;
-#pragma unroll
-                for (int dt = 0; dt < NT; ++dt) {
-                    const float2 v = *reinterpret_cast<const float2*>(a.out + row * HD + dt * 8 + 2 * t);
-                    o[dt][2 * e] = v.x, o[dt][2 * e + 1] = v.y;
-                }
-            }
-    }
     const auto keys_of = [&](int s) { return reinterpret_cast<const __half*>(sm + s * C::kStage); };
     const auto qk = [&](const __half* Kt, float (&s)[NK][4]) {
 #pragma unroll
@@ -474,18 +395,9 @@ __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads,
     }
 #pragma unroll
     for (int e = 0; e < 2; ++e) {
-        const float L = qsum(l[e]);   // the shuffle is warp-wide, including rows done in a prior slab
-        if (!rok[e] || (kSlabs && rhi[e] < begin)) continue;
+        const float inv = 1.f / qsum(l[e]);
+        if (!rok[e]) continue;
         float* out = a.out + ((size_t) rrow[e] * sh.n_head + rhead[e]) * HD + 2 * t;
-        if (kSlabs && rhi[e] >= a.key_end) {
-            const size_t row = (size_t) rrow[e] * sh.n_head + rhead[e];
-            *reinterpret_cast<float2*>(a.state + (row * 4 + t) * 2) = make_float2(m[e], l[e]);
-#pragma unroll
-            for (int dt = 0; dt < NT; ++dt)
-                *reinterpret_cast<float2*>(out + dt * 8) = make_float2(o[dt][2 * e], o[dt][2 * e + 1]);
-            continue;
-        }
-        const float inv = 1.f / L;
         const float* gt = a.gate + (size_t) rrow[e] * a.ld_gate + (size_t) rhead[e] * HD + 2 * t;
 #pragma unroll
         for (int dt = 0; dt < NT; ++dt) {
@@ -497,45 +409,14 @@ __global__ void __launch_bounds__(Cfg<KF, kKeys, kStages, kRawStages>::kThreads,
     }
 }
 
-using EncodeFn = CUresult (*)(CUtensorMap*, CUtensorMapDataType, cuuint32_t, void*, const cuuint64_t*, const cuuint64_t*,
-                              const cuuint32_t*, const cuuint32_t*, CUtensorMapInterleave, CUtensorMapSwizzle,
-                              CUtensorMapL2promotion, CUtensorMapFloatOOBfill);
-EncodeFn encode_fn() {
-    static const EncodeFn f = [] {
-        void* q = nullptr;
-        cudaDriverEntryPointQueryResult r{};
-        if (cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &q, 12000, cudaEnableDefault, &r) != cudaSuccess ||
-            r != cudaDriverEntryPointSuccess) {
-            cudaGetLastError();
-            return (EncodeFn) nullptr;
-        }
-        return reinterpret_cast<EncodeFn>(q);
-    }();
-    return f;
-}
-
-MapArg encode(CUtensorMapDataType type, int rank, const void* base, const cuuint64_t* dim, const cuuint64_t* stride,
-              const cuuint32_t* box, CUtensorMapSwizzle swz) {
-    const EncodeFn f = encode_fn();
-    if (f == nullptr) throw std::runtime_error("museglimmer attn_prompt: cuTensorMapEncodeTiled is unavailable");
-    const cuuint32_t es[3] = {1, 1, 1};
-    CUtensorMap m;
-    if (f(&m, type, (cuuint32_t) rank, const_cast<void*>(base), dim, stride, box, es, CU_TENSOR_MAP_INTERLEAVE_NONE, swz,
-          CU_TENSOR_MAP_L2_PROMOTION_L2_128B, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE) != CUDA_SUCCESS)
-        throw std::runtime_error("museglimmer attn_prompt: a cache's tensor map failed");
-    MapArg d;
-    std::memcpy(&d, &m, sizeof d);
-    return d;
-}
-
 // The blocks of a chunk: full ones while they fill whole waves of the card's SMs (one block an SM), then the remaining
 // positions in at most one wave of smaller blocks, so the last wave's positions spread over every SM (a consumer alone on
 // its scheduler runs faster than two sharing one).  Every row's arithmetic is the same in any block.
-int shape(PromptArgs& a, int rows, int G, int warps) {
+inline int prompt_blocks(PromptBlocks& a, int rows, int n_kv, int G, int warps) {
     int dev = 0, sms = 1;   // the card it runs on (a split's cards differ)
     cudaGetDevice(&dev);
     cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev);
-    const int n_kv = a.sh.n_kv, per = 16 * warps / G, full = n_kv * ((rows + per - 1) / per);
+    const int per = 16 * warps / G, full = n_kv * ((rows + per - 1) / per);
     const int big = full / sms * sms / n_kv * n_kv;   // whole waves, whole kv heads
     const int covered = std::min(rows, big / n_kv * per);
     a.big = big, a.split = rows - covered;
@@ -544,7 +425,7 @@ int shape(PromptArgs& a, int rows, int G, int warps) {
     return big + n_kv * ((a.split + a.small - 1) / a.small);
 }
 
-template <int KF, int kKeys, int kStages, int kRawStages = 0, bool kSlabs = false>
+template <int KF, int kKeys, int kStages, int kRawStages = 0>
 void launch(PromptArgs a, int rows, int G, cudaStream_t st) {
     using C = Cfg<KF, kKeys, kStages, kRawStages>;
     static_assert(C::smem() <= 99 * 1024, "one block an SM");
@@ -569,7 +450,7 @@ void launch(PromptArgs a, int rows, int G, cudaStream_t st) {
         const cuuint64_t ks[2] = {rb, (cuuint64_t) kv.cs}, vs[2] = {rb, (cuuint64_t) kv.vcs};
         a.kmap = encode(CU_TENSOR_MAP_DATA_TYPE_UINT8, 3, kv.k, dim, ks, box, CU_TENSOR_MAP_SWIZZLE_NONE);
         a.vmap = encode(CU_TENSOR_MAP_DATA_TYPE_UINT8, 3, kv.v, dim, vs, box, CU_TENSOR_MAP_SWIZZLE_NONE);
-        if constexpr (KF == (int) KvType::I8 || KF == (int) KvType::N4) {
+        if constexpr (KF == (int) KvType::N4) {
             const cuuint64_t sdim[2] = {16, cells}, kss[1] = {(cuuint64_t) kv.cs}, vss[1] = {(cuuint64_t) kv.vcs};
             const cuuint32_t sbox[2] = {16, kKeys};
             const int64_t at = (int64_t) a.sh.n_kv * C::kRowB;   // a cell's scales after its codes
@@ -578,8 +459,8 @@ void launch(PromptArgs a, int rows, int G, cudaStream_t st) {
             a.vsmap = encode(u8, 2, static_cast<const uint8_t*>(kv.v) + at, sdim, vss, sbox, CU_TENSOR_MAP_SWIZZLE_NONE);
         }
     }
-    const dim3 grid((unsigned) shape(a, rows, G, C::kCons));
-    const auto kernel = attn_prompt_kernel<KF, kKeys, kStages, kRawStages, kSlabs>;
+    const dim3 grid((unsigned) prompt_blocks(a.blocks, rows, a.sh.n_kv, G, C::kCons));
+    const auto kernel = attn_prompt_kernel<KF, kKeys, kStages, kRawStages>;
     cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int) C::smem());
     bk::launch_pdl(kernel, grid, dim3(C::kThreads), C::smem(), st, a, rows);
 }
@@ -587,49 +468,22 @@ void launch(PromptArgs a, int rows, int G, cudaStream_t st) {
 template <int KF, int kKeys, int kStages>
 bool try_launch_staged(const AttnPrompt& p, PromptArgs a, int rows, int G, cudaStream_t st) {
     const int64_t cells = std::min<int64_t>(a.kv.cap, a.pos0 + rows);
-    if (cells <= 0) return false;
     const int n_kv = a.sh.n_kv;
     const size_t cell_bytes = (size_t) n_kv * HD * sizeof(__half);
-    const size_t half_bytes = (size_t) cells * cell_bytes;
     // The caller lends two equal-sized planes until the attention on this stream finishes.
-    if (!p.stage_k || !p.stage_v) return false;
+    if (cells <= 0 || !p.stage_k || !p.stage_v || (size_t) cells * cell_bytes > p.stage_bytes) return false;
     auto* k_out = static_cast<__half*>(p.stage_k);
     auto* v_out = static_cast<__half*>(p.stage_v);
     const int64_t cb = kv_cell_bytes((KvType) KF, n_kv, HD);
-    const int64_t k_cs = a.kv.cs ? a.kv.cs : cb;
-    const int64_t v_cs = a.kv.vcs ? a.kv.vcs : cb;
-    int64_t stage_cells = (int64_t) (p.stage_bytes / cell_bytes);
-    const bool slabbed = half_bytes > p.stage_bytes;
-    if (!slabbed) stage_cells = cells;
-    else {
-        if constexpr (KF != (int) KvType::I8) return false;
-        const size_t need = (size_t) rows * a.sh.n_head * 4 * 2 * sizeof(float);
-        stage_cells = stage_cells / kKeys * kKeys;
-        if (a.sh.window > 0 || cells != a.pos0 + rows || stage_cells < kKeys || !p.stage_state || p.stage_state_bytes < need)
-            return false;
-        a.state = static_cast<float*>(p.stage_state);
-    }
-    const SegKv source = a.kv;
-    for (int64_t begin = 0; begin < cells; begin += stage_cells) {
-        const int count = (int) std::min<int64_t>(stage_cells, cells - begin);
-        const int64_t total_g8 = (int64_t) count * n_kv * (HD / 8);
-        const dim3 sgrid((unsigned) ((total_g8 + 255) / 256), 2);
-        bk::launch_pdl(stage_kv_to_fp16_kernel<KF>, sgrid, dim3(256), 0, st,
-                       static_cast<const uint8_t*>(source.k) + begin * k_cs, k_cs,
-                       static_cast<const uint8_t*>(source.v) + begin * v_cs, v_cs, k_out, v_out, count, n_kv);
-        a.kv.k = k_out, a.kv.v = v_out;
-        // A partial read of a sliding ring still uses its physical capacity.
-        a.kv.cs = a.kv.vcs = (int64_t) cell_bytes;
-        // Keep the continuation bookkeeping out of calls that fit one plane.
-        if constexpr (KF == (int) KvType::I8) {
-            if (slabbed) {
-                a.kv.cap = count, a.key_begin = (int) begin, a.key_end = (int) begin + count;
-                launch<(int) KvType::F16, kKeys, kStages, 0, true>(a, rows, G, st);
-                continue;
-            }
-        }
-        launch<(int) KvType::F16, kKeys, kStages>(a, rows, G, st);
-    }
+    const int64_t total_g8 = cells * n_kv * (HD / 8);
+    const dim3 sgrid((unsigned) ((total_g8 + 255) / 256), 2);
+    bk::launch_pdl(stage_kv_to_fp16_kernel<KF>, sgrid, dim3(256), 0, st, static_cast<const uint8_t*>(a.kv.k),
+                   a.kv.cs ? a.kv.cs : cb, static_cast<const uint8_t*>(a.kv.v), a.kv.vcs ? a.kv.vcs : cb, k_out, v_out,
+                   (int) cells, n_kv);
+    a.kv.k = k_out, a.kv.v = v_out;
+    // A partial read of a sliding ring still uses its physical capacity.
+    a.kv.cs = a.kv.vcs = (int64_t) cell_bytes;
+    launch<(int) KvType::F16, kKeys, kStages>(a, rows, G, st);
     return true;
 }
 
@@ -639,17 +493,17 @@ void attn_prompt(const AttnPrompt& p, int rows, void* stream) {
     if (rows <= 0) return;
     const int G = p.sh.n_kv > 0 ? p.sh.n_head / p.sh.n_kv : 0;
     // a block's 16 * kConsumers rows are whole positions' heads
-    // an int8 cell's scales of every head in the 16 bytes a row stages
+    // a cell's scales of every head in the 16 bytes a row stages
     if (p.sh.hd != HD || G < 1 || p.sh.n_head % p.sh.n_kv || G > kMaxGroup || (16 * kConsumers) % G || (16 * kSelfWarps) % G ||
         p.sh.n_kv * (HD / kKvGroup) * 2 > 16 || p.sh.n_kv * (HD / kKvGroup4) > 16)
         throw std::invalid_argument("museglimmer attn_prompt: unsupported shape");
     PromptArgs a{};
     a.q = p.q, a.pos0 = p.pos0, a.gate = p.gate, a.ld_gate = p.ld_gate, a.sh = p.sh, a.kv = p.kv, a.out = p.out;
     const cudaStream_t st = (cudaStream_t) stream;
-    constexpr int F16 = (int) KvType::F16, I8 = (int) KvType::I8, F8 = (int) KvType::F8, N4 = (int) KvType::N4;
+    constexpr int F16 = (int) KvType::F16, F8 = (int) KvType::F8, N4 = (int) KvType::N4;
     if (p.kv_type == KvType::F16) launch<F16, 48, 3>(a, rows, G, st);
     else if (p.kv_type == KvType::I8) {
-        if (!try_launch_staged<I8, 32, 5>(p, a, rows, G, st)) launch<I8, 32, 4, 3>(a, rows, G, st);
+        attn_prompt_i8(p, rows, st);
     } else if (p.kv_type == KvType::N4) {
         if (!try_launch_staged<N4, 32, 5>(p, a, rows, G, st)) launch<N4, 32, 4, 3>(a, rows, G, st);
     } else {

@@ -73,7 +73,9 @@ The `museglimmer` architecture (code in `src/models/museglimmer`): 52 layers, 6,
   part ends within a chunk's first 16 rows. Every product runs W4A4 on the FP4 tensor cores: the MLP's activations
   rounded to NVFP4 with the release's static input scales (the SwiGLU and its rounding in one kernel), the attention
   projections' (the normed residual, the gated attention) with per-token scales. The attention runs flash style on the
-  fp16 tensor cores. The chunk does not run the head.
+  fp16 tensor cores, or over an int8 cache on the int8 ones: the stored codes are multiplied as they are, against 8-bit
+  queries and 8-bit probabilities ([rounding](../precision/museglimmer.md#the-prompt-path)). The chunk does not run the
+  head.
 - **Prompt precision, measured:** rows whose context was read as a prompt (every 32nd assistant row of the quality
   suite's conversations, 10,151 rows, `--kv int8`), against Meta's BF16 model and against the NVFP4 release
   as vLLM serves it (mean KLD over the top 256 / its p99 / same top-1):
@@ -106,10 +108,10 @@ Weights 14.6 GiB on the main card (26.8 GiB for an 8-bit pack). Each slot's cach
 tensor scale, sliding-window layers BF16): only the 13 global layers' cells are quantized, and the 39 rings stay fp16. A
 group's scale is its largest magnitude divided by 6 rounded to E4M3, and each channel takes the nearest E2M1 code
 (0, 0.5, 1, 1.5, 2, 3, 4 or 6, ties to the even code) against that scale; a decoded value is exact in fp16. `fp8` and `int8`
-quantize the rings too. Every reader decodes the cells to fp16 tiles for the same attention: a decode window, a prompt chunk
-(the same tensor-core kernel), the slots' batch windows, a split's cards, a parked conversation's cells (stored as
-quantized) and a tree window's kept path. A conversation on disk belongs to the cut that saved it: under another one its rings would lie
-in another order, so it is not used there and the prompt is read again.
+quantize the rings too. Every reader takes the cells as stored: a decode window, a prompt chunk (`fp8` and `nvfp4` decoded
+to fp16 tiles, `int8` codes multiplied directly), the slots' batch windows, a split's cards, a parked conversation's cells
+(stored as quantized) and a tree window's kept path. A conversation on disk belongs to the cut that saved it: under another
+one its rings would lie in another order, so it is not used there and the prompt is read again.
 
 ## Slots
 

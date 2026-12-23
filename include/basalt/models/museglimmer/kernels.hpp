@@ -57,6 +57,8 @@ constexpr const char* kv_name(KvType t) {
 /// The format a layer's cells take under --kv `t`: N4 is a hybrid (the sliding-window layers keep fp16), the others apply to
 /// every layer.
 constexpr KvType layer_kv(KvType t, bool window) { return t == KvType::N4 && window ? KvType::F16 : t; }
+/// Whether a long prompt's attention first writes the cache out as fp16 (F8, N4; the int8 kernel reads the codes).
+constexpr bool prompt_staged(KvType t) { return t == KvType::F8 || t == KvType::N4; }
 /// Bytes of one code (I8, F8) or value (F16).
 #if defined(__CUDACC__)
 __host__ __device__
@@ -192,8 +194,9 @@ void attn_decode(const Attn& a, int rows, void* stream);
 /// The prompt attention: `rows` consecutive positions pos0.. of one conversation, each over the keys attn_decode gives it,
 /// read from the cache (the rows' own keys written by attn_prep first: a window layer's ring holds the window and the
 /// rows), flash style on the fp16 tensor cores (q, k, v and the probabilities rounded to fp16; fp32 products and
-/// softmax), the output times sigmoid(gate). The key tiles sit on a fixed grid of positions, so a row's result does not
-/// depend on the call's other rows.
+/// softmax), or over an int8 cache on the int8 ones (the stored codes; exact int32 products, fp32 softmax), the output
+/// times sigmoid(gate). The key tiles sit on a fixed grid of positions, so a row's result does not depend on the call's
+/// other rows.
 struct AttnPrompt {
     const float* q = nullptr;            ///< [rows][n_head][hd], prepared
     int64_t pos0 = 0;
@@ -203,11 +206,11 @@ struct AttnPrompt {
     KvType kv_type = KvType::F16;
     SegKv kv;
     float* out = nullptr;                ///< [rows][n_head][hd]
-    void* stage_k = nullptr;
+    void* stage_k = nullptr;             ///< prompt_staged(kv_type): two planes for the cache as fp16, or null
     void* stage_v = nullptr;
-    size_t stage_bytes = 0;             ///< capacity of each stream-local staging plane
-    void* stage_state = nullptr;        ///< global INT8 across stages, four (max, sum) float pairs per row and head
-    size_t stage_state_bytes = 0;
+    size_t stage_bytes = 0;              ///< capacity of each plane
+    float* scratch = nullptr;            ///< int8: working room that spreads a chunk's last few rows over the card, or null
+    size_t scratch_floats = 0;           ///< (the bits do not depend on it)
 };
 void attn_prompt(const AttnPrompt& a, int rows, void* stream);
 

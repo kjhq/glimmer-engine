@@ -54,6 +54,21 @@ Eight prompts: the first 101 tokens through the prompt path, then the next 601 r
 
 Rounding the attention's projections too moves the rows after the prompt three to four times as far.
 
+**The attention over an int8 cache** multiplies the stored codes on the int8 tensor cores, in exact int32 sums per scale group
+of 64 channels. A query is rounded to 8 bits against its largest channel. For the values, a tile's 64 probabilities times
+their scales are rounded to 8 bits against the largest of the tile, a scale group at a time; the softmax's own sum takes them
+unrounded, in fp32. Against the fp16 tensor cores it replaces, on a text of 32K tokens and one of 100K, all but the last
+20,000 read as the prompt and those scored by teacher-forced decode:
+
+| Prompt attention | 32K: KLD / top-1 | 100K: KLD / top-1 |
+| --- | --- | --- |
+| fp16, its keys in smaller tiles (a change in rounding alone) | 0.0534 / 96.2% | 0.0456 / 96.6% |
+| int8, queries and probabilities as two 8-bit terms each | 0.0523 / 96.1% | 0.0458 / 96.5% |
+| int8, 8-bit queries and probabilities (this path) | 0.0529 / 96.2% | 0.0458 / 96.6% |
+
+The first row is the noise floor: the order of the fp16 path's own sums moves the output that far, and more bits do not
+bring it closer.
+
 ## KV cache
 
 `--kv fp16` (the default) keeps the keys and values in fp16; `int8` keeps signed 8-bit codes with an fp16 scale per 64
