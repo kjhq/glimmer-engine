@@ -60,6 +60,7 @@ ToolForm atem_form() {
     f.call_join_end = "<|message|>";
     f.call_start = "<atem";
     f.call_note = " constrain=";
+    f.text_to = {"self", "user"};
     return f;
 }
 
@@ -67,6 +68,7 @@ const Text kOpen = {"<", "atem", ":", "function", "_calls", ">", "\n"}, kName = 
            kParam = {"\">", "\n", "<", "atem", ":", "parameter", " name", "=\"", "text", "\">"},
            kDone = {"</", "atem", ":", "parameter", ">", "\n", "</", "atem", ":", "invoke", ">", "\n", "</", "atem", ":", "function", "_calls", ">"},
            kMsg = {"<|message|>"}, kFact = {" to=", "fact", "<|message|>"}, kUser = {" to=", "user", "<|message|>"},
+           kSelf = {" to=", "self", "<|message|>"}, kOther = {" to=", "q", "<|message|>"},   // kOther: no tool of the request
            kNext = {"<|eom|>", "<|start|>", "assistant"}, kEnd = {"<|eot|>"},
            kQuoted = {"<", "|", "message", "|", ">"};   // the framing token's characters in ordinary tokens
 
@@ -157,18 +159,35 @@ void guard_calls_cases() {
     CHECK(refused(cat({kUser, {"plan"}, kFact, call, kEnd})) == -1);   // a header with no <|eom|><|start|> before it
 
     // a tag that breaks off: the framing token or the next word right after `<atem`
-    CHECK(refused(cat({kUser, {"<", "atem"}, kMsg})) == 5);
-    CHECK(refused(cat({kUser, {"<", "atem", "function"}})) == 5);
-    CHECK(refused(cat({kUser, {"<", "atem", ":", "invoke"}})) == 6);     // the block's own tag comes first
-    CHECK(refused(cat({kUser, {"plan", "<", "atem"}, kMsg})) == 6);      // in the middle of a text
-    CHECK(refused(cat({kUser, {"<", "atempo"}})) == 4);
+    CHECK(refused(cat({kOther, {"<", "atem"}, kMsg})) == 5);
+    CHECK(refused(cat({kOther, {"<", "atem", "function"}})) == 5);
+    CHECK(refused(cat({kOther, {"<", "atem", ":", "invoke"}})) == 6);     // the block's own tag comes first
+    CHECK(refused(cat({kOther, {"plan", "<", "atem"}, kMsg})) == 6);      // in the middle of a text
+    CHECK(refused(cat({kOther, {"<", "atempo"}})) == 4);
+
+    // the thinking and the answer are text whatever they start with: a tag there starts no call, the next message's does
+    for (const Text& to : {kSelf, kUser, Text{" to=", "self", " ", "<|message|>"}}) {
+        for (const Text& body : {Text{"<", "atem", "function"}, Text{"<", "atempo"}, cat({kOpen, {"plan"}}), cat({{"\n"}, kOpen, {"plan"}}),
+                                 cat({kOpen, kName, {"q"}}), cat({kQuoted, kOpen, {"plan"}}), cat({{"plan"}, kQuoted, kOpen, {"plan"}})}) {
+            CHECK(refused(cat({to, body, kEnd})) == -1);
+            CHECK(refused(cat({to, body, kNext, kFact, {"plan"}})) == (int) (to.size() + body.size() + kNext.size() + kFact.size()));
+            CHECK(refused(cat({to, body, kNext, kFact, call, kEnd})) == -1);
+            CHECK(refused(cat({to, body, kFact, {"plan"}})) == (int) (to.size() + body.size() + kFact.size()));   // a bare header
+        }
+        CHECK(refused(cat({{"plan"}, to, kOpen, {"plan"}, kEnd})) == -1);
+        Guard g = guard();
+        const auto v = ids(cat({to, {"<", "atem"}}));
+        CHECK(g.scan(v.data(), (int) v.size(), 0) == -1);
+        int32_t out[8];
+        CHECK(g.propose_drafts(8, out) == 0);
+    }
 
     // a message to a tool is that tool's call
     CHECK(refused(cat({kFact, {"plan"}})) == 3);
     CHECK(refused(cat({{" to=", "ping"}, kMsg, kEnd})) == 3);   // an empty message to a tool without parameters: its call is written
     CHECK(refused(cat({kFact, {"<", "atem", ":", "parameter"}})) == 6);
     CHECK(refused(cat({kFact, kOpen, kName, {"ping"}})) == (int) (kFact.size() + kOpen.size() + kName.size()));
-    CHECK(refused(cat({kUser, kOpen, kName, {"ping"}})) == -1);
+    CHECK(refused(cat({kOther, kOpen, kName, {"ping"}})) == -1);
 
     // no framing token inside a value; its characters spelled out are text there, and so are other tags
     for (const char* t : {"<|message|>", "<|eom|>", "<|start|>", "<|eot|>"}) CHECK(refused(cat({value, {t}})) == (int) value.size());
@@ -198,7 +217,7 @@ void guard_calls_cases() {
     CHECK(refused(cat({kUser, {"plan"}, kEnd})) == -1);
 
     // the draw after a refused framing token takes the tag's next characters; in a text only that token is ruled out
-    for (const Text& lead : {cat({kUser, {"<", "atem"}}), cat({kUser, {"plan", "<", "atem"}})}) {
+    for (const Text& lead : {cat({kOther, {"<", "atem"}}), cat({kOther, {"plan", "<", "atem"}})}) {
         Guard g = guard();
         const auto v = ids(cat({lead, kMsg}));
         CHECK(g.scan(v.data(), (int) v.size(), 0) == (int) v.size() - 1);
@@ -211,7 +230,7 @@ void guard_calls_cases() {
     }
     {   // a message's first characters: only the token that would leave the tag is ruled out
         Guard g = guard();
-        const auto v = ids({" to=", "user", "<|message|>", "<", "atempo"});
+        const auto v = ids({" to=", "q", "<|message|>", "<", "atempo"});
         CHECK(g.scan(v.data(), 5, 0) == 4);
         Draws d{{id("plan")}, {}, {}};
         int32_t tok = -1;
@@ -235,6 +254,24 @@ void guard_calls_cases() {
         const auto want = ids(cat({kOpen, kName, {"fact"}, kParam}));
         const int n = g.propose_drafts(32, out);
         CHECK(n == (int) want.size() && std::equal(want.begin(), want.end(), out));
+    }
+
+    // a JSON answer beside the tools starts at the answer's header, after a real one or a bare one in the thinking
+    {
+        ReplyForm reply = reply_form();
+        const ReplyForm saved_reply = reply;
+        reply.answer_header = " to=user<|message|>";
+        set_reply_form(reply);
+        const std::string json = R"({"kind":"json_schema","schema":{"const":7},"tools":[{"name":"ping","parameters":{"type":"object","properties":{}}}]})";
+        for (const Text& lead : {Text{}, cat({kSelf, kOpen, {"plan"}, kNext}), cat({kSelf, kOpen, {"plan"}})}) {
+            Guard g(pv);
+            CHECK(g.begin(json, prompt, 2, err) && g.on());
+            const auto v = ids(cat({lead, kUser, {"plan"}}));
+            CHECK(g.scan(v.data(), (int) v.size(), 0) == (int) v.size() - 1);
+            const auto rest = ids({"7", "<|eot|>"});
+            CHECK(g.scan(rest.data(), 2, 0) == -1);
+        }
+        set_reply_form(saved_reply);
     }
 
     form.call_start.clear();   // a form without it: held from the whole trigger on

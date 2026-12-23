@@ -125,8 +125,9 @@ private:
         std::string said;
         bool opens = false;
         bool header = false;       // in a message's header, which has to name its recipient (call_head) before it ends
+        bool text = false;         // in a message to one of ToolForm::text_to: nothing in it starts a call
     };
-    enum class Hold { pass, refused, started };
+    enum class Hold { pass, refused, started, text };
 
     // 1: fed, 0: not allowed
     bool feed(int32_t token) { return feed_state(state_, token); }

@@ -327,9 +327,19 @@ Guard::Hold Guard::hold_call(State& s, int32_t token, const std::string& b) cons
         if (unnamed(s)) return Hold::refused;
         if (std::string_view(s.said).ends_with(form.call_start)) return Hold::refused;   // the tag broke off
         const std::string_view to = s.header ? recipient(s.said, role_) : bare_recipient(s.said);
+        if (std::find(form.text_to.begin(), form.text_to.end(), to) != form.text_to.end()) {
+            GrammarState st = s.st.clone();   // without the text before the header; the header itself may start a JSON answer
+            st.reset();
+            if (!st.accept(form.call_head + std::string(to) + form.call_join_end, token)) return Hold::refused;
+            const bool json = st.active();
+            if (!json) st.reset();
+            s.st = std::move(st);
+            return json ? Hold::started : Hold::text;
+        }
         const auto tool = std::find(call_names_.begin(), call_names_.end(), to);
         return tool != call_names_.end() && s.st.start(form.call_head + *tool + form.call_join_end) ? Hold::started : Hold::pass;
     }
+    if (s.text && !framing) return Hold::text;
     if (framing || !s.opens) return Hold::pass;
     const std::string body = s.said + b;
     const std::string_view text = skip_blank(body);
@@ -344,6 +354,7 @@ void Guard::note_said(State& s, int32_t token, const std::string& b) const {
         s.said.clear();
         s.opens = !s.st.active() && token == pv_.header_end;
         s.header = !s.st.active() && token == header_open_;
+        s.text = false;
         return;
     }
     constexpr size_t kKeep = 256;   // a header's recipient or call_start: a tool's name is at most 64 characters in the APIs
@@ -447,8 +458,9 @@ bool Guard::feed_state(State& s, int32_t token) const {
     if (hold_calls_) {
         const Hold held = hold_call(s, token, b);
         if (held == Hold::refused) return false;
-        if (held == Hold::started) {
+        if (held != Hold::pass) {
             note_said(s, token, b);
+            if (held == Hold::text) s.text = true, s.opens = false;
             s.can_open_think = false;
             return accept_ok();
         }
