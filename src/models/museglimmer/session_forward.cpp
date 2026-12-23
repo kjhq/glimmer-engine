@@ -1,5 +1,6 @@
 // src/models/museglimmer/session_forward.cpp - a Muse Glimmer session's forward: a call's staging, the window's graph, the
 // layers' body and the draw.
+#include "basalt/kernels/nvfp4_planes.hpp"
 #include "models/museglimmer/session_internal.hpp"
 
 #include "basalt/core/device_take.hpp"
@@ -145,6 +146,20 @@ void Session::body(int rows, int head, float* logits, bool tree) {
 // layer's
 constexpr int64_t kWarmKeys = 8192;
 
+// What the MLP after a layer's attention streams first: this many 256-value chunks of gate's and up's rows, read into L2 while
+// the attention has the memory to itself. Half of the two: twice as much is no faster, and o's weights gain nothing.
+constexpr int kWarmChunks = 13;
+
+void warm_next(const LayerWeights& w, Warm& warm) {
+    if (!w.gate.scale || !w.up.scale) return;
+    for (const Mat* m : {&w.gate, &w.up}) {   // a chunk of k is 256 values: a line of codes a row, 2 KiB of scales a 128-row tile
+        const int n = (int) std::min<int64_t>(kWarmChunks, m->K / 256);
+        warm.add(m->w, m->K / 2, m->rows, n);
+        // the group scales follow the codes in the same allocation (m->scale is the tensor's one multiplier)
+        warm.add(static_cast<const uint8_t*>(m->w) + basalt::kernels::nvfp4p::scale_offset(m->rows, m->K), m->K * 8, m->rows / 128, n * 16);
+    }
+}
+
 void Session::layers(Shared& x, int l0, int l1, int rows, cudaStream_t st, bool tree) {
     const int E = g_.n_embd;
     const int64_t qd = (int64_t) g_.n_head * g_.hd, kd = (int64_t) g_.n_kv * g_.hd, QG = 2 * qd + 2 * kd;
@@ -181,6 +196,7 @@ void Session::layers(Shared& x, int l0, int l1, int rows, cudaStream_t st, bool 
             a.stq_r0 = 0;
             a.stq_T = rows;
         }
+        warm_next(w, a.warm);
         attn_rows(a, qd, rows, st);
         if (w.stq_o.blob) stq_dense_gemm_prepped(dense_of(w.stq_o), x.tmp, E, rows, x.stq, st);
         else product(x, w.o, x.tmp, E, rows, x.act, st);

@@ -157,9 +157,8 @@ __global__ void __launch_bounds__(Cfg<RG, kKeys>::kThreads, 1) attn_mma_kernel(M
     int kmin = INT_MAX, kmax = -1, wlo = 0, whi = -1, w0_min = INT_MAX;
     for (int j = 0; j < rn; ++j) {
         const Split sp = split_of(a.pos[r0 + j], W);
-        const int64_t start = ch * sp.len;
-        if (start >= sp.n) continue;
-        const int lo = (int) (sp.lo + start), hi = (int) (sp.lo + min(start + sp.len, sp.n) - 1);
+        if (ch >= sp.chunks) continue;
+        const int lo = (int) sp.first(ch), hi = (int) sp.last(ch);
         kmin = min(kmin, lo), kmax = max(kmax, hi);
         if (a.tree) w0_min = min(w0_min, a.tree[(size_t) (r0 + j) * kTreeSlots]);
         if (j == rg) wlo = lo, whi = hi;

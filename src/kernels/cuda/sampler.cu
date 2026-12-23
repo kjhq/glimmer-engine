@@ -19,7 +19,8 @@
 //   - the SORTED SPLIT (top_k <= 32, the engine's): `sampler_sort_kernel` cuts each row into 4,096-logit blocks over
 //     the whole GPU, each finds its first k with bitonic networks, and the row's last block merges the lists and runs
 //     the tail (`sampled_tail_pair`), all in one launch;
-//   - the ROUNDS SPLIT (a wider top_k): `sampler_fused_kernel`, the same blocks with k warp-argmax rounds each, also in
+//     (32 < top_k <= 64: `sampler_sort64_kernel`, lists of 64 and `sampled_tail_warp`);
+//   - the ROUNDS SPLIT: `sampler_fused_kernel`, the same blocks with k warp-argmax rounds each, also in
 //     one launch, and `sampled_tail_warp`;
 //   - the two-launch split (the parity test's reference): `sampler_split_part_kernel` keeps each block's top_k and
 //     `sampler_split_merge_kernel` merges the lists and runs `sampled_tail_warp`;
@@ -165,8 +166,8 @@ void sample_tokens(const float* logits, int n_tokens, int n_vocab, const int* hi
 namespace {
 
 // The sampled path's split: 0 the two launches (block lists, then one warp per row), 1 the one launch with k argmax
-// rounds per warp (`sampler_fused_kernel`), 2 the one launch with bitonic networks (`sampler_sort_kernel`, top_k <= 32;
-// a wider top_k takes 1), 3 the wide path at any length.  Every one picks the same token.  A list longer than 64
+// rounds per warp (`sampler_fused_kernel`), 2 the one launch with bitonic networks (`sampler_sort_kernel`,
+// `sampler_sort64_kernel` past top_k 32), 3 the wide path at any length.  Every one picks the same token.  A list longer than 64
 // takes the wide path whatever the split.
 constexpr int kEngineSplit = 2;
 
@@ -236,7 +237,11 @@ void sample_tokens_impl(int split, const float* logits, int n_tokens, int n_voca
         } else if (split == 2 && k <= kSortSpan) {
             sampler_sort_kernel<<<grid, kSortWarps * 32, 0, cs>>>(logits, n_vocab, history, history_len, p, k, n_blocks,
                                                                   scratch, done, out, query, n_query, qprob);
-        } else if (split >= 1) {
+        } else if (split == 2) {
+            static_assert(kSelMax == 64);
+            sampler_sort64_kernel<<<grid, kSortWarps * 32, 0, cs>>>(logits, n_vocab, history, history_len, p, k, n_blocks,
+                                                                    scratch, done, out, query, n_query, qprob);
+        } else if (split == 1) {
             sampler_fused_kernel<8, 16><<<grid, 512, 0, cs>>>(logits, n_vocab, history, history_len, p, k, n_blocks,
                                                               scratch, done, out, query, n_query, qprob);
         } else {

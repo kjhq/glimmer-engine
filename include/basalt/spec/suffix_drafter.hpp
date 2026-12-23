@@ -29,10 +29,16 @@ public:
     static constexpr int WAYS = 8;
     static constexpr int LONG_ORDER = 8;
 
-    /// Only extend greedy copies. A sampled continuation tends to diverge early, leaving most of
-    /// a wide verification unused. Keep the regular window at a short tail or under a grammar.
-    static constexpr int lookup_rows(int neural, int lookup, int64_t room, bool greedy, bool constrained) {
-        if (!greedy || constrained || room <= neural) return neural;
+    /// Only extend greedy copies, and a copy a sampled or constrained reply is in the middle of (`copying`: its last window
+    /// was a full lookup and every token held), to twice the regular window: a sampled continuation tends to diverge
+    /// early otherwise, leaving most of a wide verification unused. Keep the regular window at a short tail.
+    static constexpr int lookup_rows(int neural, int lookup, int64_t room, bool greedy, bool constrained,
+                                     bool copying = false) {
+        if (room <= neural) return neural;
+        if (!greedy || constrained) {
+            if (!copying) return neural;
+            if (lookup > 2 * neural) lookup = 2 * neural;
+        }
         return room < lookup ? (int) room : lookup;
     }
 

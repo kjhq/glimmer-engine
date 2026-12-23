@@ -320,10 +320,11 @@ int split_parity(bool bench) {
         check(cudaEventCreate(&e0), "event");
         check(cudaEventCreate(&e1), "event");
         const char* names[] = {"two launches", "one launch rounds", "one launch sorted"};
-        for (int T : {1, 2, 3, 4, 7}) {
+        for (int K : {20, 64}) for (int T : {1, 2, 3, 4, 7, 16}) {
+            if (T > max_t) continue;
             for (int v = 0; v < 3; ++v) {
                 SamplerParams p;
-                p.top_k = 20; p.top_p = 0.95f; p.temperature = 0.6f; p.seed = 3;
+                p.top_k = K; p.top_p = 0.95f; p.temperature = 0.6f; p.seed = 3;
                 const int iters = 400;
                 for (int w = 0; w < 10; ++w) sample_tokens_split(v, d_l, T, NV, nullptr, 0, p, d_o[v], d_q, T - 1, d_p[v], s);
                 check(cudaStreamSynchronize(s), "warmup");
@@ -336,7 +337,7 @@ int split_parity(bool bench) {
                 check(cudaEventSynchronize(e1), "sync");
                 float ms = 0.0f;
                 check(cudaEventElapsedTime(&ms, e0, e1), "elapsed");
-                std::printf("  bench: split n_vocab %d rows %d top_k 20 top_p 0.95 probe %-16s %7.2f us per call\n", NV, T,
+                std::printf("  bench: split n_vocab %d rows %d top_k %d top_p 0.95 probe %-16s %7.2f us per call\n", NV, T, K,
                             names[v], 1000.0 * (double) ms / iters);
             }
             {   // the engine's split with the kept lists out
