@@ -70,6 +70,22 @@ int run_prefix_anchor_test() {
         splice_held(held.data(), m, prompt.data(), (int64_t) prompt.size(), out);
         check(out == Ids({10, 11, 1, 2, 4, 5, 12, 6}), "respelling preserves the later image and the text after it");
     }
+    {   // a picture inside the respelled span: its pads meet only the prompt's, and it has to be the same picture
+        struct Img { int64_t start; uint64_t hash; };
+        const Ids held = {10, 1, 2, 12, 12, 1, 2}, prompt = {10, 3, 12, 12, 3, 6};
+        const HeldMeet m = meet(prompt, held);
+        check(m.held == 7 && m.resume == 5 && m.respelled(), "text is respelled on both sides of a picture");
+        const auto leads = [&](const std::vector<Img>& mine, const std::vector<Img>& asked, int64_t pad) {
+            return basalt::program::serve::held_media_leads(held.data(), (int64_t) held.size(), mine, prompt.data(),
+                                                                 (int64_t) prompt.size(), asked, pad, -1);
+        };
+        check(leads({{3, 42}}, {{2, 42}}, 12), "the held picture is the prompt's, shifted");
+        check(!leads({{3, 41}}, {{2, 42}}, 12), "another picture of the same size is not");
+        check(!leads({{4, 42}}, {{2, 42}}, 12), "a picture cut elsewhere is not");
+        check(!leads({{3, 42}}, {}, 12), "the prompt has to have the held picture");
+        check(!leads({{3, 42}}, {{2, 42}}, -1), "without a pad id no picture is placed");
+        check(!meet({10, 3, 12, 3, 6}, held).held, "a picture with fewer pads does not meet");
+    }
     {   // two tokens of the model's one newline pair against the tokenizer's one token
         const Ids held = {10, 5, 5}, prompt = {10, 7, 6};
         const HeldMeet m = meet(prompt, held);
@@ -201,7 +217,7 @@ int run_prefix_anchor_test() {
         int offered = 0;
         HeldMeet m;
         Ids from;
-        cache.each_live_ids(true, [&](const std::vector<int32_t>& ids) {
+        cache.each_live_ids(true, [&](const std::vector<int32_t>& ids, const auto&) {
             ++offered;
             const HeldMeet k = meet(prompt, ids);
             if (k.held > m.held) { m = k; from = ids; }
@@ -216,8 +232,9 @@ int run_prefix_anchor_test() {
         pictured.live.imgs = {{2, 99}};
         cache.put(std::move(pictured));
         offered = 0;
-        cache.each_live_ids(true, [&](const std::vector<int32_t>&) { ++offered; });
-        check(offered == 1, "a parked conversation with pictures is not offered");
+        int pictures = 0;
+        cache.each_live_ids(true, [&](const std::vector<int32_t>&, const auto& imgs) { ++offered; pictures += (int) imgs.size(); });
+        check(offered == 2 && pictures == 1, "a parked conversation with pictures is offered with them");
     }
     constexpr int64_t ctx = 8 + 6 + 16;
     check(respell_cap(7, 6, 16, ctx + 1, false) == 16, "a longer prompt that leaves max_new room is taken");

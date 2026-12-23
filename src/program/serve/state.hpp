@@ -8,6 +8,7 @@
 #include "first_token_timing.hpp"
 #include "idle_expiry.hpp"
 #include "park_route.hpp"
+#include "prefix_anchor.hpp"
 #include "stay_awake_sync.hpp"
 #include "basalt/core/checkpoint_transfer.hpp"
 #include "basalt/core/conversation_cache.hpp"
@@ -433,10 +434,11 @@ public:
     // GENT: the request text arrives as bytes and the reader thread turns it into ids, from the pack's tokenizer tables
     basalt::program::Tokenizer text_tokenizer{};
     std::string text_tokenizer_note{};
-    /// The raw bytes an ordinary token stands for; empty for special/control tokens or when the tokenizer is unavailable.
+    /// The raw bytes an ordinary token stands for; empty for special/control tokens, a picture's or video's pads, or when
+    /// the tokenizer is unavailable.
     std::string_view token_bytes(int32_t id) const {
         return !text_tokenizer_note.empty() || id < 0 || (size_t) id >= text_tokenizer.vocab_size() ||
-               text_tokenizer.is_special(id)
+               text_tokenizer.is_special(id) || is_media_pad(id, o.image_pad_id, o.video_pad_id)
                    ? std::string_view() : std::string_view(text_tokenizer.token_bytes(id));
     }
     bool lookup_prompt_numbers = false;
