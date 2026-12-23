@@ -141,6 +141,18 @@ void attn_prep(const Prep& p, int rows, void* stream);
 /// split in chunks by the row's own key count (so a row's bits do not depend on the other rows), each chunk a block, the
 /// chunks merged by a second kernel. `max_keys` bounds every row's key count (the launch's grid; a captured window passes
 /// a bound that holds for every replay).
+/// Weights the products after an attention read first: `lines` 128-byte lines at the start of each of `rows` rows.
+struct WarmRegion {
+    const uint8_t* p = nullptr;
+    int32_t pitch = 0, rows = 0, lines = 0;   ///< a row's bytes, the rows, the lines of each
+};
+struct Warm {
+    WarmRegion r[6];
+    int32_t n = 0;
+    void add(const void* p, int64_t pitch, int64_t rows, int64_t lines) {
+        if (p != nullptr && lines > 0 && n < 6) r[n++] = {static_cast<const uint8_t*>(p), (int32_t) pitch, (int32_t) rows, (int32_t) lines};
+    }
+};
 struct Attn {
     const float* q = nullptr;            ///< [rows][n_head][hd], prepared
     const int32_t* pos = nullptr;
@@ -158,6 +170,7 @@ struct Attn {
     float* stq_inv = nullptr;            ///< StqDecodeScratch::act_inv (stride stq_T rows)
     int stq_r0 = 0;                      ///< first row index inside stq_T (for attn_rows chunking)
     int stq_T = 0;                       ///< total rows T of the enclosing decode window
+    Warm warm;                           ///< read into L2 while the attention runs and the memory is idle (int8 caches)
 };
 /// A tree window's kept path into place: in every layer's caches (`n` layers, k and v), the cell of position w0 + path[k]
 /// copied to the cell of w0 + k for k = 1 .. len - 1 in order (path[k] >= k and rising, so no source is overwritten

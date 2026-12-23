@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdlib>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -29,7 +30,7 @@ namespace {
 namespace bk = basalt::kernels;
 
 constexpr int HD = kHeadDim;
-constexpr int kKeys = 32;                      // keys a tile: a k32 step of P V
+constexpr int kKeys = 64;                      // keys a tile: two k32 steps of P V
 constexpr int kGrp = HD / kKvGroup;            // scale groups a row
 constexpr int kRow = HD + 16;                  // a staged row's bytes, padded: ldmatrix without bank conflicts
 constexpr float kLog2e = 1.4426950408889634f;
@@ -49,6 +50,7 @@ struct I8Args {
     KvSegs kv;
     float* out = nullptr;
     const int32_t* tree = nullptr;
+    Warm warm;
     uint8_t grp_r0[kBatchRows] = {};
     uint8_t grp_rn[kBatchRows] = {};
     uint8_t grp_seg[kBatchRows] = {};
@@ -90,14 +92,41 @@ __device__ __forceinline__ float quad_sum(float v) {
     v += __shfl_xor_sync(0xffffffffu, v, 1);
     return v + __shfl_xor_sync(0xffffffffu, v, 2);
 }
+// An integer sum that starts at kBias and stays within 2^22 of it is, read as a float, kBiasF plus the sum: no conversion.
+constexpr int kBias = 0x4B400000;
+constexpr float kBiasF = 12582912.f;
+__device__ __forceinline__ float unbias(int c) { return __int_as_float(c) - kBiasF; }
+__device__ __forceinline__ float ex2(float x) {
+    float y;
+    asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(y) : "f"(x));
+    return y;
+}
 __device__ __forceinline__ unsigned bytes4(int a, int b, int c, int d) {
     return (unsigned) (a & 255) | (unsigned) (b & 255) << 8 | (unsigned) (c & 255) << 16 | (unsigned) d << 24;
+}
+
+// The next products' first weights into L2, region by region, a line a thread: the attention computes and leaves the
+// memory idle, so their streams start from the cache.
+__device__ __forceinline__ void warm_weights(const Warm& w) {
+    const int64_t me = ((int64_t) blockIdx.z * gridDim.y + blockIdx.y) * gridDim.x + blockIdx.x;
+    int64_t i = me * blockDim.x + threadIdx.x;
+    const int64_t step = (int64_t) gridDim.x * gridDim.y * gridDim.z * blockDim.x;
+    for (int k = 0; k < w.n; ++k) {
+        const WarmRegion& r = w.r[k];
+        const int64_t n = (int64_t) r.rows * r.lines;
+        for (; i < n; i += step) {
+            const uint8_t* a = r.p + (i / r.lines) * r.pitch + (i % r.lines) * 128;
+            asm volatile("prefetch.global.L2 [%0];" ::"l"(a));
+        }
+        i -= n;
+    }
 }
 
 template <int RG>
 __global__ void __launch_bounds__(RG * 32, 1) attn_i8_kernel(I8Args a, int rows) {
     constexpr int kThreads = RG * 32;
     extern __shared__ __align__(16) uint8_t sm[];
+    warm_weights(a.warm);
     bk::pdl_wait();
     bk::pdl_launch_dependents();
     const LayerShape sh = a.sh;
@@ -109,9 +138,8 @@ __global__ void __launch_bounds__(RG * 32, 1) attn_i8_kernel(I8Args a, int rows)
     int kmin = INT_MAX, kmax = -1, wlo = 0, whi = -1, w0_min = INT_MAX;
     for (int j = 0; j < rn; ++j) {
         const Split sp = split_of(a.pos[r0 + j], W);
-        const int64_t start = ch * sp.len;
-        if (start >= sp.n) continue;
-        const int lo = (int) (sp.lo + start), hi = (int) (sp.lo + min(start + sp.len, sp.n) - 1);
+        if (ch >= sp.chunks) continue;
+        const int lo = (int) sp.first(ch), hi = (int) sp.last(ch);
         kmin = min(kmin, lo), kmax = max(kmax, hi);
         if (a.tree) w0_min = min(w0_min, a.tree[(size_t) (r0 + j) * kTreeSlots]);
         if (j == rg) wlo = lo, whi = hi;
@@ -157,67 +185,79 @@ __global__ void __launch_bounds__(RG * 32, 1) attn_i8_kernel(I8Args a, int rows)
         for (int p = 0; p < 2; ++p) o[b][p][0] = o[b][p][1] = o[b][p][2] = o[b][p][3] = 0.f;
     float m[2] = {-INFINITY, -INFINITY}, l[2] = {0.f, 0.f};
 
-    // the keys [first, first + N) staged at `st` against this warp's row
-    const auto tile_attn = [&]<int N>(const uint8_t* st, int first) {
-        constexpr int NT = N / 8;
+    // the keys [first, first + N) staged at `st` against this warp's row, those in [lo, hi]
+    const auto tile_attn = [&]<int N>(const uint8_t* st, int first, int lo, int hi) {
+        constexpr int NT = N / 8, NH = (N + 31) / 32;
         const uint8_t* vt = st + N * kRow;
         const __half* ks = reinterpret_cast<const __half*>(st + 2 * N * kRow);
         const __half* vs = ks + N * kGrp;
         float s[NT][4];
+        bool live[NH];
 #pragma unroll
-        for (int n = 0; n < NT; ++n) s[n][0] = s[n][1] = s[n][2] = s[n][3] = 0.f;
+        for (int hh = 0; hh < NH; ++hh) live[hh] = first + hh * 32 <= hi && first + hh * 32 + 31 >= lo;
 #pragma unroll
-        for (int grp = 0; grp < kGrp; ++grp)
+        for (int n = 0; n < NT; n += 2) {
 #pragma unroll
-            for (int n = 0; n < NT; n += 2) {
+            for (int e = 0; e < 2; ++e) s[n + e][0] = s[n + e][1] = s[n + e][2] = s[n + e][3] = live[n / 4] ? 0.f : -INFINITY;
+            if (!live[n / 4]) continue;
+#pragma unroll
+            for (int grp = 0; grp < kGrp; ++grp) {
                 unsigned b[2][4];
 #pragma unroll
                 for (int k = 0; k < 2; ++k)
                     ldsm_x4(b[k], st + (n * 8 + (lane & 7) + ((lane >> 4) << 3)) * kRow + (grp * 2 + k) * 32 + ((lane >> 3) & 1) * 16);
 #pragma unroll
                 for (int e = 0; e < 2; ++e) {
-                    int c[4] = {0, 0, 0, 0};
+                    int ch[4] = {kBias, kBias, kBias, kBias}, cl[4] = {kBias, kBias, kBias, kBias};
 #pragma unroll
-                    for (int k = 0; k < 2; ++k) mma_s8(c, qh[grp * 2 + k], b[k][2 * e], b[k][2 * e + 1]);
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) c[i] *= 254;
-#pragma unroll
-                    for (int k = 0; k < 2; ++k) mma_s8(c, ql[grp * 2 + k], b[k][2 * e], b[k][2 * e + 1]);
+                    for (int k = 0; k < 2; ++k) {
+                        mma_s8(ch, qh[grp * 2 + k], b[k][2 * e], b[k][2 * e + 1]);
+                        mma_s8(cl, ql[grp * 2 + k], b[k][2 * e], b[k][2 * e + 1]);
+                    }
                     const int key = (n + e) * 8 + 2 * t;
                     const float s0 = __half2float(ks[key * kGrp + grp]), s1 = __half2float(ks[(key + 1) * kGrp + grp]);
-                    s[n + e][0] += qs[0][grp] * s0 * (float) c[0];
-                    s[n + e][1] += qs[0][grp] * s1 * (float) c[1];
-                    s[n + e][2] += qs[1][grp] * s0 * (float) c[2];
-                    s[n + e][3] += qs[1][grp] * s1 * (float) c[3];
+#pragma unroll
+                    for (int i = 0; i < 4; ++i)
+                        s[n + e][i] = fmaf(fmaf(254.f, unbias(ch[i]), unbias(cl[i])) * (i & 1 ? s1 : s0), qs[i >> 1][grp], s[n + e][i]);
                 }
             }
-        // the online softmax: s becomes the probabilities against the row's running maximum
-        float corr[2];
-#pragma unroll
-        for (int e = 0; e < 2; ++e) {
-            float mx = -INFINITY;
+        }
+        if (first < lo || first + N - 1 > hi) {
 #pragma unroll
             for (int n = 0; n < NT; ++n)
 #pragma unroll
                 for (int c = 0; c < 2; ++c) {
                     const int key = first + n * 8 + 2 * t + c;
-                    float& v = s[n][2 * e + c];
-                    v = key >= wlo && key <= whi ? v * kLog2e : -INFINITY;
-                    mx = fmaxf(mx, v);
+                    if (key < lo || key > hi) s[n][c] = s[n][2 + c] = -INFINITY;
                 }
-            const float mn = fmaxf(m[e], quad_max(mx));
-            corr[e] = mn == -INFINITY ? 1.f : exp2f(m[e] - mn);
+        }
+        // the online softmax: s becomes the probabilities against the row's running maximum
+#pragma unroll
+        for (int e = 0; e < 2; ++e) {
+            float mx = m[e];
+#pragma unroll
+            for (int n = 0; n < NT; ++n) mx = fmaxf(mx, fmaxf(s[n][2 * e], s[n][2 * e + 1]));
+            mx = quad_max(mx);
+            if (mx != m[e]) {   // a new maximum: what is summed so far against it
+                const float corr = ex2(m[e] - mx);
+                l[e] *= corr;
+#pragma unroll
+                for (int b = 0; b < HD / 16; ++b)
+#pragma unroll
+                    for (int p = 0; p < 2; ++p) o[b][p][2 * e] *= corr, o[b][p][2 * e + 1] *= corr;
+                m[e] = mx;
+            }
+            const float ref = mx == -INFINITY ? 0.f : mx;   // no key of the row yet: every probability is zero
             float sum = 0.f;
 #pragma unroll
             for (int n = 0; n < NT; ++n)
 #pragma unroll
                 for (int c = 0; c < 2; ++c) {
                     float& v = s[n][2 * e + c];
-                    v = v == -INFINITY ? 0.f : exp2f(v - mn);
+                    v = ex2(v - ref);
                     sum += v;
                 }
-            l[e] = l[e] * corr[e] + sum;
-            m[e] = mn;
+            l[e] += sum;
         }
 #pragma unroll
         for (int grp = 0; grp < kGrp; ++grp) {
@@ -235,49 +275,65 @@ __global__ void __launch_bounds__(RG * 32, 1) attn_i8_kernel(I8Args a, int rows)
             for (int e = 0; e < 2; ++e) {
                 mx[e] = quad_max(mx[e]);
                 inv[e] = mx[e] > 1e-30f ? 65535.f / mx[e] : 0.f;
-                step[e] = mx[e] > 1e-30f ? mx[e] / 65535.f : 0.f;
+                step[e] = mx[e] * (1.f / 65535.f);
             }
-            unsigned ph[4] = {0u, 0u, 0u, 0u}, pl[4] = {0u, 0u, 0u, 0u};   // keys {2t, 2t + 1, 8 + 2t, 9 + 2t} (and + 16)
+            unsigned ph[NH][4], pl[NH][4];   // keys {2t, 2t + 1, 8 + 2t, 9 + 2t} (and + 16) of each 32
 #pragma unroll
-            for (int n = 0; n < NT; n += 2)
+            for (int hh = 0; hh < NH; ++hh)
 #pragma unroll
-                for (int e = 0; e < 2; ++e) {
-                    int u[4];
+                for (int n = 0; n < 4; n += 2)
 #pragma unroll
-                    for (int c = 0; c < 4; ++c) u[c] = min(65535, __float2int_rn(pv[n + (c >> 1)][2 * e + (c & 1)] * inv[e]));
-                    ph[n + e] = bytes4(u[0] >> 8, u[1] >> 8, u[2] >> 8, u[3] >> 8);
-                    pl[n + e] = bytes4(u[0], u[1], u[2], u[3] & 255);
-                }
+                    for (int e = 0; e < 2; ++e) {
+                        if (hh * 4 + n >= NT) {
+                            ph[hh][n + e] = pl[hh][n + e] = 0u;
+                            continue;
+                        }
+                        unsigned u[4];   // rounded in the low 16 bits of a float from 2^23 up
+#pragma unroll
+                        for (int c = 0; c < 4; ++c)
+                            u[c] = __float_as_uint(fmaf(pv[hh * 4 + n + (c >> 1)][2 * e + (c & 1)], inv[e], 8388608.f));
+                        const unsigned x = __byte_perm(u[0], u[1], 0x4051), y = __byte_perm(u[2], u[3], 0x4051);
+                        ph[hh][n + e] = __byte_perm(x, y, 0x5410);
+                        pl[hh][n + e] = __byte_perm(x, y, 0x7632);
+                    }
 #pragma unroll
             for (int b4 = 0; b4 < 4; ++b4) {
                 const int b = grp * 4 + b4;
-                unsigned r[4];
-                if constexpr (N == kKeys) {
-                    ldsm_x4_t(r, vt + lane * kRow + b * 16);
-                } else {   // 16 keys: the upper half of the k32 step is zero
-                    ldsm_x4_t(r, vt + (lane & 15) * kRow + b * 16);
-                    r[2] = r[3] = 0u;
+                int ch[2][4], cl[2][4];
+#pragma unroll
+                for (int i = 0; i < 4; ++i) ch[0][i] = ch[1][i] = cl[0][i] = cl[1][i] = kBias;
+#pragma unroll
+                for (int hh = 0; hh < NH; ++hh) {
+                    if (!live[hh]) continue;
+                    unsigned r[4];
+                    if constexpr (N >= 32) {
+                        ldsm_x4_t(r, vt + (hh * 32 + lane) * kRow + b * 16);
+                    } else {   // 16 keys: the upper half of the k32 step is zero
+                        ldsm_x4_t(r, vt + (lane & 15) * kRow + b * 16);
+                        r[2] = r[3] = 0u;
+                    }
+#pragma unroll
+                    for (int p = 0; p < 2; ++p) {
+                        const unsigned sel = p ? 0x7531u : 0x6420u, b0 = __byte_perm(r[0], r[1], sel), b1 = __byte_perm(r[2], r[3], sel);
+                        mma_u8(ch[p], ph[hh], b0, b1);
+                        mma_u8(cl[p], pl[hh], b0, b1);
+                    }
                 }
 #pragma unroll
-                for (int p = 0; p < 2; ++p) {
-                    const unsigned sel = p ? 0x7531u : 0x6420u, b0 = __byte_perm(r[0], r[1], sel), b1 = __byte_perm(r[2], r[3], sel);
-                    int c[4] = {0, 0, 0, 0};
-                    mma_u8(c, ph, b0, b1);
+                for (int p = 0; p < 2; ++p)
 #pragma unroll
-                    for (int i = 0; i < 4; ++i) c[i] *= 256;
-                    mma_u8(c, pl, b0, b1);
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) o[b][p][i] = o[b][p][i] * corr[i >> 1] + step[i >> 1] * (float) c[i];
-                }
+                    for (int i = 0; i < 4; ++i)
+                        o[b][p][i] = fmaf(step[i >> 1], fmaf(256.f, unbias(ch[p][i]), unbias(cl[p][i])), o[b][p][i]);
             }
         }
     };
 
-    const int t0 = kmin / kKeys, t1 = kmax / kKeys, wt0 = wlo / kKeys, wt1 = whi / kKeys;
-    const int t_shared_end = a.tree ? min(t1, w0_min > 0 ? w0_min / kKeys - 1 : -1) : t1;
+    // A tree window's rows share the keys before its first position w0; those from w0 on sit in cells of the row's own.
+    const int kshared = a.tree ? min(kmax, w0_min - 1) : kmax, wsh = a.tree ? min(whi, w0_min - 1) : whi;
+    const int t0 = kmin / kKeys, t1 = kshared >= kmin ? kshared / kKeys : -1, wt0 = wlo / kKeys, wt1 = wsh >= wlo ? wsh / kKeys : -1;
     const auto at = [&](int buf) { return sm + buf * kStage<kKeys>; };
-    if (t0 <= t_shared_end) {
-        stage.template operator()<kKeys>(at(0), t0 * kKeys, kmin, kmax, nullptr, tid, kThreads);
+    if (t0 <= t1) {
+        stage.template operator()<kKeys>(at(0), t0 * kKeys, kmin, kshared, nullptr, tid, kThreads);
         cp_commit();
     }
     {   // the queries, while the first tile loads
@@ -301,7 +357,7 @@ __global__ void __launch_bounds__(RG * 32, 1) attn_i8_kernel(I8Args a, int rows)
                 }
                 amax = quad_max(amax);
                 const float step = amax / 127.f, inv = amax > 1e-30f ? 127.f / amax : 0.f;
-                qs[e][grp] = step / 254.f;
+                qs[e][grp] = step * (kLog2e / 254.f);
 #pragma unroll
                 for (int p = 0; p < 4; ++p) {
                     int hi[4], lo[4];
@@ -317,28 +373,29 @@ __global__ void __launch_bounds__(RG * 32, 1) attn_i8_kernel(I8Args a, int rows)
             }
         }
     }
-    for (int tile = t0; tile <= t_shared_end; ++tile) {
+    for (int tile = t0; tile <= t1; ++tile) {
         const int buf = (tile - t0) & 1;
         cp_wait();
         __syncthreads();   // the tile is in, and every warp is done with the other stage
-        if (tile < t_shared_end) stage.template operator()<kKeys>(at(buf ^ 1), (tile + 1) * kKeys, kmin, kmax, nullptr, tid, kThreads);
+        if (tile < t1) stage.template operator()<kKeys>(at(buf ^ 1), (tile + 1) * kKeys, kmin, kshared, nullptr, tid, kThreads);
         cp_commit();
-        if (wact && tile >= wt0 && tile <= wt1) tile_attn.template operator()<kKeys>(at(buf), tile * kKeys);
+        if (wact && tile >= wt0 && tile <= wt1) tile_attn.template operator()<kKeys>(at(buf), tile * kKeys, wlo, wsh);
     }
-    if (a.tree && t_shared_end < t1) {   // the tiles whose cells are the row's own, 16 keys at a time
-        if (t0 <= t_shared_end) {
+    if (a.tree && kmax >= w0_min) {   // the keys whose cells are the row's own, 16 at a time
+        if (t0 <= t1) {
             cp_wait();
             __syncthreads();
         }
         if (wact) {
             uint8_t* own = sm + (size_t) rg * kStage<16>;
             const int32_t* tt = a.tree + (size_t) row * kTreeSlots;
-            for (int first = max(wlo / 16, max(t0, t_shared_end + 1) * 2) * 16; first <= whi; first += 16) {
-                stage.template operator()<16>(own, first, wlo, whi, tt, lane, 32);
+            const int olo = max(wlo, w0_min);
+            for (int first = olo / 16 * 16; first <= whi; first += 16) {
+                stage.template operator()<16>(own, first, olo, whi, tt, lane, 32);
                 cp_commit();
                 cp_wait();
                 __syncwarp();
-                tile_attn.template operator()<16>(own, first);
+                tile_attn.template operator()<16>(own, first, olo, whi);
                 __syncwarp();
             }
         }
@@ -369,14 +426,14 @@ void launch(const I8Args& a, int rows, dim3 grid, cudaStream_t st) {
 
 void attn_chunks_i8(const Attn& d, int rows, cudaStream_t st) {
     I8Args a;
-    a.q = d.q, a.pos = d.pos, a.sh = d.sh, a.kv = d.kv, a.tree = d.tree, a.out = d.scratch;
+    a.q = d.q, a.pos = d.pos, a.sh = d.sh, a.kv = d.kv, a.tree = d.tree, a.out = d.scratch, a.warm = d.warm;
     const int64_t keys = d.sh.window > 0 && d.max_keys > d.sh.window ? d.sh.window : d.max_keys;
     const int nseg = d.kv.at.n > 0 ? d.kv.at.n : 1;
     const auto r0_of = [&](int s) { return d.kv.at.n > 0 ? (int) d.kv.at.row0[s] : 0; };
     const auto r1_of = [&](int s) { return d.kv.at.n > 0 ? (int) d.kv.at.row0[s + 1] : rows; };
     int max_seg = 0;
     for (int s = 0; s < nseg; ++s) max_seg = std::max(max_seg, r1_of(s) - r0_of(s));
-    const int rg = max_seg > 4 && keys > 4096 ? 8 : max_seg > 1 ? 4 : 1;
+    const int rg = max_seg > 4 ? 8 : max_seg > 1 ? 4 : 1;
     int n = 0;
     for (int s = 0; s < nseg; ++s)
         for (int r = r0_of(s); r < r1_of(s); r += rg, ++n) {
