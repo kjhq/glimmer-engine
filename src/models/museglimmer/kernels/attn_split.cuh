@@ -12,7 +12,7 @@
 
 namespace basalt::models::museglimmer {
 
-constexpr int kMaxChunks = 64;     // chunks a row's keys split into at most
+constexpr int kMaxChunks = 85;     // chunks a row's keys split into at most: two row groups x 2 kv heads x 85 fill 170 SMs
 constexpr int kMinChunk = 16;      // keys a chunk holds at least
 
 // Where a call of `rows` rows keeps its chunks' (max, sum) pairs in the scratch, in floats.
@@ -44,5 +44,7 @@ __device__ __forceinline__ Split split_of(int pos, int window) {
 
 // The chunks of every row (`a.max_keys` bounds the grid) into a.scratch, on the tensor cores (attn_mma.cu).
 void attn_chunks(const Attn& a, int rows, cudaStream_t st);
+// The same over an int8 cache, on the int8 tensor cores (attn_i8.cu).
+void attn_chunks_i8(const Attn& a, int rows, cudaStream_t st);
 
 }  // namespace basalt::models::museglimmer
