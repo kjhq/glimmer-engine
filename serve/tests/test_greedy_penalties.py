@@ -4,7 +4,7 @@ import threading
 import unittest
 
 from serve.engine.mock import MockEngine
-from serve.models.qwen import Qwen
+from serve.models.plain import Plain
 from serve.service import Service
 from serve.util.text import ByteTokenizer
 
@@ -14,7 +14,7 @@ DEFAULTS = {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5, "frequenc
 
 def service():
     tok = ByteTokenizer()
-    return Service(MockEngine(tok, "ok", max_context=4096), tok, Qwen().template("{{ x }}"), dialect=Qwen(),
+    return Service(MockEngine(tok, "ok", max_context=4096), tok, Plain().template("{{ x }}"), dialect=Plain(),
                    sampling_defaults=DEFAULTS)
 
 

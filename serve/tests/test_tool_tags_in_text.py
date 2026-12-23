@@ -1,11 +1,9 @@
 """A call tag written as text: a `</tool_call>`, `</parameter>` or `</function>` inside a parameter value (code being
 written) does not end the call, and prose that quotes `<tool_call>` stays prose. Every case is read whole and one
-character at a time, with thinking off and after a thinking block, by Qwen4's parser (the call's own tags and the
-thinking's end as control tokens, the rest as text) and Qwen's."""
+character at a time, with thinking off and after a thinking block."""
 import unittest
 
-from serve.models.qwen import Qwen
-from serve.models.qwen4 import MARK, Qwen4
+from serve.models.plain import Plain
 
 OPEN, CLOSE, THINK = "\x00open\x00", "\x00close\x00", "\x00think\x00"   # a call's own tags and the thinking's end
 
@@ -44,8 +42,7 @@ PROSE = {
 
 
 class ToolTagsInText(unittest.TestCase):
-    DIALECTS = (("qwen4", Qwen4(), {OPEN: MARK["<tool_call>"], CLOSE: MARK["</tool_call>"], THINK: MARK["</think>"]}),
-                ("qwen", Qwen(), {OPEN: "<tool_call>", CLOSE: "</tool_call>", THINK: "\n</think>\n\n"}))
+    DIALECTS = (("plain", Plain(), {OPEN: "<tool_call>", CLOSE: "</tool_call>", THINK: "\n</think>\n\n"}),)
 
     def read(self, dialect, thinking, text, chars, tags):
         for placeholder, tag in tags.items():

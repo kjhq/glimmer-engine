@@ -102,9 +102,7 @@ top-p.flag = {value = "F", type = "custom", default = 0.95}
 top-p.help_in = "top-k"
 temperature.flag = {value = "F", type = "custom", default = 1.0}
 temperature.help_in = "top-k"
-vision.help = "--serve takes images and videos, encoded in this process (it reads the model\nfile's vision/mmproj in place): ENC and ENCV requests borrow expert-cache slots\nfor the encoder and give them back refilled"
-vision-external.help = "--serve takes images whose embeddings come from basalt-vision --model FILE\n(GENI requests)"
-vision-external.doc = {binary = "serve", default = "off", text = "The server takes images whose embeddings come from `basalt-vision --model FILE` (the server's `vision` with a GPU number starts it)."}
+vision.help = "--serve takes images and videos, encoded in this process (it reads the model\nfile's image encoder in place) by ENC and ENCV requests"
 prompt-cache.flag = {value = "N", type = "int", min = 0, default = 6}
 prompt-cache.help = "--serve: keep N conversation checkpoints between requests (default {default};\n0 = read every prompt from the start)"
 prompt-cache.doc = {type = "integer", default = "6", text = "Conversation checkpoints a conversation keeps. `0` reads every prompt from the start."}
@@ -154,7 +152,7 @@ conversation-cache-dir.flag = {value = "DIR", type = "string", by_hand = false}
 conversation-cache-dir.help = "--serve: the disk tier's folder (required with a budget unless the\nserver starts the engine, which uses the model cache folder)"
 conversation-cache-dir.doc = {type = "directory", default = "model cache folder", text = "Another folder for the disk tier."}
 max-running.flag = {value = "N", type = "int", min = 0, default = 0}
-max-running.help = "--serve: the most requests that run at once (default 1; vLLM's max_num_seqs;\n1 is the same as leaving it out).\nThe slots come from the model's KV pool, made beside one conversation of the\nwhole --max-context, and the batch windows are sized for N: more costs more\nmemory at start. A model of one slot takes no slot flag"
+max-running.help = "--serve: the most requests that run at once (default 1; vLLM's max_num_seqs;\n1 is the same as leaving it out).\nThe slots come from the model's KV pool, made beside one conversation of the\nwhole --max-context, and the batch windows are sized for N: more costs more\nmemory at start."
 prompt-cache-every.flag = {value = "N", type = "i64", min = 0, default = 0}
 prompt-cache-every.help = "--serve: also checkpoint a long message every N tokens, its deepest\nfour (default {default}: off)"
 prompt-cache-every.doc = {type = "tokens", default = "`0` (off)", text = "Also checkpoint a long message every N tokens, its deepest four (RAM only), so the same message with another ending is read from the checkpoint before the change. Needs the checkpoint pool (`--prompt-cache`); a read across cards takes none. Off by default: a message read in parts cut at these checkpoints rounds differently from one read whole, except at multiples of 2048."}
@@ -267,8 +265,8 @@ alias.flag = {scope = "model-entry"}
 alias.help = "the model name the API reports (default: the name stored in the model file)"
 alias.doc = {type = "string", default = "name in the file", text = "The model name the API reports."}
 max-running.flag = {value = "N", type = "running-count", max = 64, scope = "entry"}
-max-running.help = "the most requests that run at once, 1..{max} (default 1); the rest queue and are admitted as the pool has room, beside one conversation of the whole --max-context that the pool always holds. The batch windows are sized for N at start, so more costs more memory. With --kv-pool full: the slots, each with the whole context's cache held from start. A model of one slot refuses it"
-max-running.doc = {type = "1..64", default = "1", text = "The most requests that run at once, vLLM's `max_num_seqs` (running.md). 1 given is the same as leaving it out, on every model. The batch windows and the slots' shared buffers are sized for it at start, so more slots reserve more memory. Slots come from the model's KV pool, made beside one conversation of the whole `max-context`, on one card or several: a card that cannot hold them all beside it gets fewer (the start log says how many), never a smaller context. GLM and ERNIE run one slot and refuse it."}
+max-running.help = "the most requests that run at once, 1..{max} (default 1); the rest queue and are admitted as the pool has room, beside one conversation of the whole --max-context that the pool always holds. The batch windows are sized for N at start, so more costs more memory. With --kv-pool full: the slots, each with the whole context's cache held from start."
+max-running.doc = {type = "1..64", default = "1", text = "The most requests that run at once, vLLM's `max_num_seqs` (running.md). 1 given is the same as leaving it out, on every model. The batch windows and the slots' shared buffers are sized for it at start, so more slots reserve more memory. Slots come from the model's KV pool, made beside one conversation of the whole `max-context`, on one card or several: a card that cannot hold them all beside it gets fewer (the start log says how many), never a smaller context."}
 kv-pool.flag = {value = "on|full|N", type = "kv-pool", default = "on", scope = "entry"}
 kv-pool.help = "back every slot's KV cells from one pool (for a model that has one), each slot reaching the whole --max-context. on (default): the pool grows as conversations grow and shrinks as they end. N (a count of tokens: 300000, 300k or 1M; k is x1000, M is x1000000): the KV of N tokens is allocated at start and held, a floor; above it the pool grows and shrinks as with on, never below N. full: the floor is --max-running x --max-context, all allocated at start and never trimmed. A start whose floor does not fit is refused with the largest N that does"
 kv-pool.doc = {type = "true, `\"full\"` or a token count", default = "true", text = "A model with a KV pool backs every slot's cells from one pool, each slot reaching the whole `max-context`. `true`: it grows and shrinks with the conversations. A count (`300000`, `\"300k\"`, `\"1M\"`): that many tokens of KV held from start, a floor; above it the pool grows and shrinks as with `true`. `\"full\"`: each of `max-running` slots holds its whole `max-context`, all allocated at start and never trimmed (`max-running` 1 holds one). A floor that does not fit is refused with the largest count that does."}
@@ -278,12 +276,9 @@ pool-spread.doc = {type = "switch", default = "off", text = "In request pools, r
 config.flag = {value = "FILE", scope = "command-line", by_hand = true}
 config.help = "a JSON file {\"server\": {...}, \"engine\": {...}, \"models\": [{\"model\": FILE, ...}]}: settings named without the dashes. \"server\" holds what the server shares, \"engine\" what applies to every model that takes it, a model entry that model's own; a list gives a flag several values; the command line wins over it, for every model"
 config.doc = {type = "path", default = "none", text = "The config file. Command line only."}
-vision.flag = {value = "MODE|GPU", type = "vision", action = "optional", const = "", default = "off", scope = "entry"}
-vision.help = "image input: off (default), dynamic (inside the engine: it borrows expert-cache slots on the main GPU while it reads an image, no standing VRAM), cpu (no VRAM, slow) or a GPU number, as nvidia-smi numbers them: the encoder sidecar, always on that card"
-vision.doc = {type = "`off`, `dynamic`, `cpu`, GPU number", default = "`off`", text = "Image input. A GPU number runs a sidecar on that card (a slice of its expert cache). `cpu` is slow. Needs a model with a vision projector. 32 MiB and 64 megapixels per image. [running](../running.md#vision---vision)"}
-vision-exe.flag = {value = "PATH", scope = "entry", by_hand = true}
-vision-exe.help = "custom path to the basalt-vision executable for a sidecar --vision (cpu or a GPU number); default: basalt-vision beside the engine binary"
-vision-exe.doc = {type = "path", default = "none", text = "The sidecar encoder executable of a GPU-number or `cpu` `vision`. Default: `basalt-vision` (with the engine's suffix, `.exe` on Windows) beside the engine binary."}
+vision.flag = {value = "MODE", type = "vision", action = "optional", const = "", default = "off", scope = "entry"}
+vision.help = "image input: off (default) or dynamic (encoded inside the engine, on the main GPU)"
+vision.doc = {type = "`off`, `dynamic`", default = "`off`", text = "Image input. `dynamic` encodes inside the engine, on the main GPU. Needs a model file with an image encoder. 32 MiB and 64 megapixels per image. [running](../running.md#vision---vision)"}
 vision-cache-mib.flag = {value = "MIB", type = "int", default = 1024, scope = "entry"}
 vision-cache-mib.help = "server cache for encoded images and videos in MiB per vision encoder (default 1024, 0 disables retention)"
 vision-cache-mib.doc = {type = "MiB", default = "1024", text = "Server cache for encoded images and videos per encoder. Raise it above the combined embedding size to reuse long videos. Active requests can exceed this budget. Zero drops entries after use. With `media-cache` on, verified bytes also occupy RAM. The engine handle cache has its own limit."}
@@ -321,8 +316,8 @@ gpu.flag = {scope = "entry"}
 gpu.help = "the GPUs to use, as nvidia-smi numbers them: a number (0), a list whose first is the main card (0,1), or all (default: GPU 0 alone)"
 gpu.doc = {type = "`\"0\"`, `\"0,1\"`, `\"all\"`", default = "GPU 0 alone", text = "Cards, numbered as `nvidia-smi`. The first is the main card; `all` is every visible card in order. Unset with more cards visible: one warning at start. `basalt` and `basalt-bench` take it too. [GPUs](gpus.md)"}
 gpu-mode.flag = {scope = "entry"}
-gpu-mode.help = "what the GPUs do together, required with two or more: peer (the main card runs every layer, the others help), split (the layers are divided), tensor or pool (one replica per GPU)"
-gpu-mode.doc = {type = "`\"peer\"`, `\"split\"`, `\"pool\"` (server only); `\"tensor\"` (Qwen4-35B-A3B and Mistral 5 Nano, two cards)", default = "none", text = "What the cards do together. Required when `gpu` names two or more cards, an error with one. `basalt` and `basalt-bench` take it too. [GPUs](gpus.md#modes)"}
+gpu-mode.help = "what the GPUs do together, required with two or more: split (the layers are divided) or pool (one replica per GPU)"
+gpu-mode.doc = {type = "`\"split\"`, `\"pool\"` (server only)", default = "none", text = "What the cards do together. Required when `gpu` names two or more cards, an error with one. `basalt` and `basalt-bench` take `split` too. [GPUs](gpus.md#modes)"}
 gpu-share.flag = {scope = "entry"}
 gpu-share.help = "the cards' relative shares, one positive number per card in the order of --gpu (3,1); default: by the mode"
 gpu-share.doc = {type = "`\"3,1\"`", default = "by the mode", text = "Relative shares, one positive number per card in the order of `gpu`. `basalt` and `basalt-bench` take it too. [GPUs](gpus.md#shares)"}
@@ -372,8 +367,8 @@ log-colors.flag = {value = "MODE", choices = ["auto", "on", "off"], by_hand = tr
 log-colors.help = "console log colors: auto (terminal only), on (always), or off (never); overrides BASALT_LOG_COLORS (default auto)"
 log-colors.doc = {type = "auto, on, or off", default = "`auto`", text = "ANSI colors in the server console log: `auto` colors a terminal unless `TERM=dumb` or `NO_COLOR` is set, `on` always colors, and `off` turns colors off. Overrides `BASALT_LOG_COLORS`."}
 lazy.flag = {action = "switch"}
-lazy.help = "start the API unloaded; load on first request; a sidecar image encoder is dropped, --vision dynamic stays"
-lazy.doc = {type = "switch", default = "off", text = "Start unloaded; load on the first request. Drops a sidecar encoder."}
+lazy.help = "start the API unloaded; load on first request"
+lazy.doc = {type = "switch", default = "off", text = "Start unloaded; load on the first request."}
 idle-unload.flag = {value = "SECONDS", type = "float", scope = "entry"}
 idle-unload.help = "unload the model after this many seconds without requests; the next request loads it again"
 idle-unload.doc = {type = "seconds", default = "off", text = "Unload after this long idle. Frees VRAM for other programs."}
@@ -390,7 +385,7 @@ queue-timeout.flag = {value = "SECONDS", type = "float", default = 0}
 queue-timeout.help = "the longest a request waits for its model's turn; then it gets a 503 with Retry-After (0 = no limit, the default)"
 queue-timeout.doc = {type = "seconds", default = "off", text = "The longest a request waits for its model's turn; then it gets a 503 with `Retry-After`. [models](models.md#queue-limits)"}
 idle-sleep.flag = {value = "SECONDS", type = "float", scope = "entry"}
-idle-sleep.help = "put the model to sleep after this many seconds without requests: its VRAM is freed, its RAM copy, conversations and learned expert placement stay, and the next request wakes it in a few seconds (Linux; the driver suspends the engine's GPU state)"
+idle-sleep.help = "put the model to sleep after this many seconds without requests: its VRAM is freed, its RAM copy and conversations stay, and the next request wakes it in a few seconds (Linux; the driver suspends the engine's GPU state)"
 idle-sleep.doc = {type = "seconds", default = "off", text = "Sleep after this long idle: VRAM freed, RAM kept, wake in seconds. Linux only. [running](../running.md#sleep---idle-sleep)"}
 temperature.flag = {value = "N", type = "sampling", scope = "entry"}
 temperature.help = "default temperature for requests that leave it out, over the model file's: 0 = greedy; higher is more random"
@@ -458,9 +453,6 @@ min-free-vram-mib.doc = {type = "integer", default = "off", text = "Load an unlo
 reasoning-effort.flag = {type = "lower", choices = ["none", "low", "medium", "high", "xhigh", "max"], scope = "entry"}
 reasoning-effort.help = "default reasoning effort for requests that name none (no effort, thinking switch or budget); unset, the model's template decides"
 reasoning-effort.doc = {type = "`none`, `low`, `medium`, `high`, `xhigh` or `max`", default = "unset (the template's default)", text = "Reasoning effort for requests that name no effort, thinking switch or budget. See [sampling](sampling.md)."}
-terse.flag = {action = "switch", scope = "entry"}
-terse.help = "append the Qwen Sharp terse block to the prompt of a request that sets no chat_template_kwargs.terse (Qwen4)"
-terse.doc = {type = "switch", default = "off", text = "Append the Qwen Sharp terse block to the prompt of a request that sets no `chat_template_kwargs.terse`; a request's own value wins. Qwen4 only. See [sampling](sampling.md)."}
 reasoning-budget-tokens.flag = {value = "N", type = "budget", scope = "entry"}
 reasoning-budget-tokens.help = "default thinking budget for requests that leave reasoning_budget_tokens out (0 = none): at the budget the thinking is closed and the answer starts, so set it below the request's max_tokens"
 reasoning-budget-tokens.doc = {type = "integer", default = "`0`", text = "Thinking budget for requests that name none. A request's own value wins."}
@@ -473,9 +465,6 @@ thinking-loop-tokens.doc = {type = "integer", default = "`256`", text = "End thi
 thinking-max-codeblocks.flag = {value = "N", type = "budget", default = 0, scope = "entry"}
 thinking-max-codeblocks.help = "end the thinking and let the model answer once it completes N fenced code blocks inside the thinking (0 = off; e.g. 6-8 stops runaway draft-rewrite loops)"
 thinking-max-codeblocks.doc = {type = "integer", default = "`0`", text = "End thinking once it completes this many fenced code blocks (` ``` `); `0` turns it off (e.g. `6` to `8`)."}
-force-call-on-reopen.flag = {action = "switch"}
-force-call-on-reopen.help = "for models that think in blocks: when tools are offered and the model opens a second thinking block before saying anything or calling a tool, close it and force a call, as tool_choice required would (default: the model decides)"
-force-call-on-reopen.doc = {type = "switch", default = "off", text = "For a model that thinks in blocks: when tools are offered and it opens a second thinking block before saying anything or calling a tool, close the block and force a call, as `tool_choice` `required` would. Off: the model decides."}
 video-max-tokens.flag = {value = "N", type = "video-tokens", scope = "entry"}
 video-max-tokens.help = "the most image tokens one video may take over all its frames (default: the model's own budget, else 8192): frames are sampled at 2 a second (4 to 768; a request's video part may ask fps and max_frames) and scaled down together to fit"
 video-max-tokens.doc = {type = "64 to 262144", default = "the model's own video budget, else 8192", text = "The most image tokens one video takes over all its frames. Video needs `vision` and FFmpeg 6, 7, 8 or 9 on the machine. [running](../running.md#video)"}
@@ -574,9 +563,9 @@ set.flag = {value = "\"F V ...\"", type = "custom", section = "engine"}
 set.help = "FLAG VALUE pairs that replace or add engine arguments (repeatable)"
 set.doc = {default = "", text = "Replace or add engine arguments (repeatable)."}
 spec.flag = {value = "N", type = "string", forward = true, section = "engine"}
-spec.help = "speculation window for the engine (--spec N, e.g. 7; also --spec after --); without it\nthe engine default (speculation with the pack drafter, window 8); --spec 0 is a\nplain-decode baseline"
+spec.help = "speculation window for the engine (--spec N, e.g. 7; also --spec after --); without it\nthe engine default (speculation with the pack drafter, window 16); --spec 0 is a\nplain-decode baseline"
 "-o".flag = {value = "md|json", type = "choice", choices = ["md", "json"], default = "md", error = "-o takes md or json", section = "output"}
-"-o".help = "a markdown table (default), or the full detail as JSON on stdout: per-repetition\nvalues, tokens, drafted, accepted, ms/window, verify ms by window width, GPU names,\ndriver, clocks, model, expert tiers, engine arguments, lossy flags"
+"-o".help = "a markdown table (default), or the full detail as JSON on stdout: per-repetition\nvalues, tokens, drafted, accepted, ms/window, verify ms by window width, GPU names,\ndriver, clocks, model, engine arguments, lossy flags"
 power-label.flag = {value = "W", type = "string", section = "output"}
 power-label.help = "the power limit to print, instead of the one read from the GPU"
 power-label.doc = {default = "read from the GPU", text = "The power limit to print."}

@@ -3,12 +3,12 @@ import threading
 import unittest
 
 from serve.service import Service
-from serve.tests.test_thinking_budget_dialects import ANSWER, QwenCase, TimedEngine
+from serve.tests.test_thinking_budget_dialects import ANSWER, PlainCase, TimedEngine
 
 
 class CountedEngine(TimedEngine):
     def __init__(self, records):
-        super().__init__(QwenCase, ANSWER)
+        super().__init__(PlainCase, ANSWER)
         self.records = iter(records)
 
     def generate(self, *args, **kwargs):
@@ -33,10 +33,10 @@ SECOND = dict(drafts_offered=8, drafts_accepted=6, hits=20, lookups=20, offloade
 
 class PassCounts(unittest.TestCase):
     def service(self, *records):
-        return Service(CountedEngine(records), QwenCase.tok, QwenCase.template, dialect=QwenCase.dialect)
+        return Service(CountedEngine(records), PlainCase.tok, PlainCase.template, dialect=PlainCase.dialect)
 
     def request(self, svc):
-        ids = QwenCase.tok.encode(QwenCase.opener, parse_special=True)
+        ids = PlainCase.tok.encode(PlainCase.opener, parse_special=True)
         return svc.run(ids, True, [], 2000, {"reasoning_budget_tokens": 20}, threading.Event())
 
     def complete(self, svc):

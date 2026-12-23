@@ -94,7 +94,7 @@ class MaxTokens(unittest.TestCase):
 
     def test_count_tokens_includes_visual_rows_without_generating(self):
         class CountedVision:
-            mode = "cpu"                                 # the per-request media log names the encoder's mode
+            mode = "dynamic"                                 # the per-request media log names the encoder's mode
 
             def __init__(self, directory):
                 self.directory = Path(directory)
@@ -274,7 +274,7 @@ class ImageMarkers(unittest.TestCase):
     """The text "<|image_pad|>" inside a message is text, not an image's place."""
 
     class FakeVision:
-        mode = "cpu"
+        mode = "dynamic"
 
         def __init__(self, d):
             self.dir = Path(d)

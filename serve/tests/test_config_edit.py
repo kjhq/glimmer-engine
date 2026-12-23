@@ -166,12 +166,12 @@ class Allowed(unittest.TestCase):
             self.refused("by hand on the command line only$", {"engine-bin": "x"}, block)
         # who gets in, programs and diagnostics, by name: a mark that goes missing shows here
         self.assertLessEqual({"api-key", "api-key-file", "host", "web-host", "listen-fd", "allowed-host", "cors-origin", "image-url-host", "image-dir",
-                              "image-remote-only", "vision-exe", "engine-bin", "debug", "trace-dir", "draft-log", "totals-file",
+                              "image-remote-only", "engine-bin", "debug", "trace-dir", "draft-log", "totals-file",
                               *(k for k in table["engine"] if k.startswith(("diag-", "dump-", "trace-")))}, BY_HAND)
         self.assertFalse({"port", "conversation-cache-disk-mib", "conversation-cache-dir", "idle-unload", "kv", "alias", "model",
                           "max-context", "gpu", "spec", "max-queue", "request-lines"} & BY_HAND)
         # spellings the config reader accepts do not get around it
-        for key in ("--host", "HOST", " vision_exe ", "Cors_Origin", "--API-KEY"):
+        for key in ("--host", "HOST", " image_dir ", "Cors_Origin", "--API-KEY"):
             self.refused("can't be changed from the chat", {key: "x"}, "server")
 
     def test_a_new_path_access_or_diagnostic_flag_needs_a_mark_and_is_refused_until_then(self):
@@ -205,7 +205,7 @@ class Allowed(unittest.TestCase):
             self.refused("empty or too long", {"alias": value})
         for value in ({"a": 1}, [], [["x"]], [True], float("nan"), float("inf")):
             self.refused("give a number", {"gpu": value})
-        for value in ('x", "vision-exe": "/bin/sh', "a // b", "C:\\x\\y", "/m/Mod\u00e8le (1).basalt", "http://a", "-1"):
+        for value in ('x", "engine-bin": "/bin/sh', "a // b", "C:\\x\\y", "/m/Mod\u00e8le (1).basalt", "http://a", "-1"):
             self.assertEqual(checked_changes("entry", {"alias": value}), {"alias": value})      # one value, whatever it holds
             text = edit_text('{"models": [{"model": "m"}]}', 0, {"alias": value})
             self.assertEqual(read_config("x", text)["models"], [{"model": "m", "alias": value}])
@@ -351,10 +351,6 @@ class File(unittest.TestCase):
         self.assertEqual(e.propose("big", {"gpu": "0,1", "gpu-mode": "split"}, True)["op"], "set")
         self.assertEqual(e.propose("big", {"gpu": "all", "gpu-mode": "split"}, True)["op"], "set")
         self.assertEqual(e.view({})["cards"], self.CARDS)
-        with mock.patch.dict(os.environ):
-            os.environ.pop("CUDA_VISIBLE_DEVICES", None)
-            with self.assertRaisesRegex(ValueError, "vision: this machine has no card 4"):
-                e.propose("big", {"vision": 4}, True)
 
     def test_the_size_of_a_new_pack(self):
         (self.dir / "p").mkdir()

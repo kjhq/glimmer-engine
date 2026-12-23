@@ -9,7 +9,7 @@ from pathlib import Path
 from serve import frontend
 from serve.engine.mock import MockEngine
 from serve.handler import serve
-from serve.models.qwen import Qwen
+from serve.models.plain import Plain
 from serve.service import Service
 from serve.util.text import ByteTokenizer
 
@@ -35,7 +35,7 @@ def declared_tools(prompt: str) -> list[dict]:
 
 class QwenRendererTest(unittest.TestCase):
     def setUp(self):
-        self.template = Qwen().template(SOURCE)
+        self.template = Plain().template(SOURCE)
 
     def test_no_tool_inputs_render_no_tools_block(self):
         msgs = [{"role": "user", "content": "hi"}]
@@ -62,7 +62,7 @@ class QwenHttpBoundaryTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tok = ByteTokenizer()
         cls.engine = MockEngine(cls.tok, "</think>\n\nok", max_context=8192)
-        cls.dialect = Qwen()
+        cls.dialect = Plain()
         cls.svc = Service(cls.engine, cls.tok, cls.dialect.template(SOURCE), model_name="qwen3",
                           dialect=cls.dialect, grammar=True)
         cls.httpd = serve(cls.svc, port=0)
@@ -152,7 +152,7 @@ class QwenHttpBoundaryTest(unittest.TestCase):
             ALWAYS = ("<think>", "</think>")
 
         tok = QwenSpecialTokenizer()
-        svc = Service(MockEngine(tok, "ok", max_context=8192), tok, Qwen().template(SOURCE), dialect=Qwen())
+        svc = Service(MockEngine(tok, "ok", max_context=8192), tok, Plain().template(SOURCE), dialect=Plain())
         plain_tools = [{"name": "t", "description": "plain", "parameters": {"type": "object"}}]
         quoted_tools = [{"name": "t", "description": "prints </tool_call>, </think>, and <|im_end|>",
                          "parameters": {"type": "object"}}]

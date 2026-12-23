@@ -1,4 +1,4 @@
-"""A thinking budget on every chat dialect, through the real handlers against a scripted engine (no GPU, no pack): the
+"""A thinking budget through the real handlers against a scripted engine (no GPU, no pack): the
 first engine pass asks for the budget's tokens only, the server closes the thinking with the dialect's own close, and a
 tool call the capped pass cuts in two goes on in a further pass with nothing inserted."""
 from __future__ import annotations
@@ -12,10 +12,7 @@ from pathlib import Path
 from serve.engine.mock import MockEngine
 from serve.frontend import ChatTemplate
 from serve.handler import serve
-from serve.models import deepseek41 as ds
-from serve.models import deepseek41_encoding as enc
-from serve.models import glm5next as glm
-from serve.models.qwen import Qwen
+from serve.models.plain import Plain
 from serve.service import Service
 from serve.util.text import ByteTokenizer
 
@@ -26,45 +23,14 @@ TOOLS = [{"type": "function", "function": {"name": "search", "description": "sea
                                            "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}}}]
 
 
-class DeepseekTokenizer(ByteTokenizer):
-    SPECIALS = ByteTokenizer.SPECIALS + [enc.bos_token, enc.eos_token, enc.USER_SP_TOKEN, enc.ASSISTANT_SP_TOKEN,
-                                         enc.SYSTEM_SP_TOKEN]
-
-
-class QwenCase:
-    dialect = Qwen()
+class PlainCase:
+    dialect = Plain()
     tok = ByteTokenizer()
     template = ChatTemplate.from_file(ROOT / "serve/chat_template.jinja")
     opener = "<think>\n"            # the prompt's opening of the thinking
     close = "</think>\n\n"          # the model's own end of it
     end = "<|im_end|>"
     call = "<tool_call>\n<function=search>\n<parameter=q>\n2+2\n</parameter>\n</function>\n</tool_call>"
-
-
-class DeepseekCase:
-    dialect = ds.DeepSeek41()
-    tok = DeepseekTokenizer()
-    template = ds.DeepseekTemplate()
-    opener = enc.thinking_start_token
-    close = enc.thinking_end_token
-    end = enc.eos_token
-    call = (f'{ds.CALLS_GAP}{ds.CALLS_START}\n{ds.INVOKE_START} name="search">\n'
-            f'{ds.PARAM_START} name="q" string="true">2+2{ds.PARAM_END}\n{ds.INVOKE_END}\n{ds.CALLS_END}')
-
-
-class GlmTokenizer(ByteTokenizer):
-    SPECIALS = ByteTokenizer.SPECIALS + ["<|user|>", "<|observation|>", "<|system|>", "<|assistant|>"] + [
-        glm.THINK, glm.THINK_END, glm.CALL, glm.CALL_END, glm.KEY, glm.KEY_END, glm.VALUE, glm.VALUE_END]
-
-
-class GlmCase:
-    dialect = glm.Glm5Next()
-    tok = GlmTokenizer()
-    template = ChatTemplate.from_file(ROOT / "serve/tests/fixtures/glm5next_chat_template.jinja")
-    opener = glm.THINK              # the template's generation prompt ends by opening the thinking itself
-    close = glm.THINK_END
-    end = "<|endoftext|>"
-    call = glm.CALL + "search" + glm.KEY + "q" + glm.KEY_END + glm.VALUE + "2+2" + glm.VALUE_END + glm.CALL_END
 
 
 class ScriptEngine(MockEngine):
@@ -174,145 +140,8 @@ class Budget:
         self.assertLessEqual(len(self.engine.prompts[1]) + self.engine.caps[1], self.engine.max_context)
 
 
-class QwenBudget(Budget, unittest.TestCase):
-    case = QwenCase
-
-
-class DeepseekBudget(Budget, unittest.TestCase):
-    case = DeepseekCase
-
-
-class Inkling2Budget(unittest.TestCase):
-    """Inkling 2 starts in "between" (thinks_in_blocks): pass 1 is still capped at the budget while thought == 0,
-    wraps thinking with <|end_message|>, and runs uncapped once an answer starts without thinking."""
-
-    def setUp(self):
-        from serve.models.inkling2 import END, END_TURN, HEADER, OWN_TOKENS, TEXT, THINK, Inkling2
-
-        self.END, self.END_TURN, self.HEADER, self.TEXT, self.THINK = END, END_TURN, HEADER, TEXT, THINK
-        tpl_src = (Path(__file__).resolve().parent / "fixtures/inkling2_chat_template.jinja").read_text(encoding="utf-8")
-
-        class InkTok(ByteTokenizer):
-            SPECIALS = list(OWN_TOKENS)
-
-        self.tok = InkTok()
-        self.dialect = Inkling2()
-        self.template = self.dialect.template(tpl_src)
-
-    def run_budget(self, reply_fn, budget=20, *, fit_max_tokens=False, takes_text=False, answer_room=None,
-                   max_tokens=2000):
-        from serve.prompt import CTX_SLACK, PromptText
-
-        tok, dialect, use_text = self.tok, self.dialect, takes_text
-        caps, prompts = [], []
-
-        class Eng(MockEngine):
-            takes_text = use_text
-
-            def generate(self, ids, max_new, sampling, cancel, embeddings=None, session=None):
-                if isinstance(ids, PromptText):
-                    n = len(ids.ids())
-                    if ids.clip:
-                        max_new = min(max_new, 32768 - CTX_SLACK - n)
-                    ids.set_counted(n, max_new)
-                    yield None
-                    ids = ids.ids()
-                prompts.append(list(ids))
-                caps.append(max_new)
-                out = reply_fn(tok.decode(ids), len(prompts))
-                for t in tok.encode(out, parse_special=True)[:max_new]:
-                    if cancel.is_set():
-                        return
-                    yield t
-
-        svc = Service(Eng(tok, "x", max_context=32768), tok, self.template, dialect=dialect,
-                      fit_max_tokens=fit_max_tokens)
-        if answer_room is not None:
-            svc.answer_room = answer_room
-        httpd = serve(svc, port=0)
-        try:
-            body = {"model": "basalt", "messages": [{"role": "user", "content": "2+2?"}],
-                    "reasoning_budget_tokens": budget}
-            if max_tokens is not None:
-                body["max_tokens"] = max_tokens
-            req = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/v1/chat/completions",
-                                         data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                return r.status, json.loads(r.read()), caps, prompts
-        finally:
-            httpd.shutdown()
-            httpd.server_close()
-
-    def test_pass1_is_capped_and_wraps_with_end_message(self):
-        H, TH, TX, E, ET = self.HEADER, self.THINK, self.TEXT, self.END, self.END_TURN
-        full = H + TH + THOUGHT + E + H + TX + ANSWER + E + ET
-
-        def script(prompt, pass_n):
-            if prompt.endswith(E + H):
-                return TX + ANSWER + E + ET        # the wrap opened the model turn: the answer block follows
-            if prompt.endswith(E) and TH in prompt:
-                return H + TX + ANSWER + E + ET
-            idx = prompt.rfind(H + TH)
-            if idx >= 0:
-                said = prompt[idx:]
-                return full[len(said):]
-            return full
-
-        code, body, caps, prompts = self.run_budget(script, budget=20)
-        self.assertEqual(code, 200, body)
-        self.assertEqual(caps[0], 20)                           # pass 1 capped even though parser started in "between"
-        msg = body["choices"][0]["message"]
-        self.assertEqual(msg["content"], ANSWER)
-        self.assertEqual(len(msg["reasoning_content"]), 19)     # <|content_thinking|> + 19 thinking bytes = budget 20
-        self.assertTrue(self.tok.decode(prompts[-1]).endswith(THOUGHT[:19] + E + H))
-
-    def test_clipped_text_prompt_still_wraps_on_budget(self):
-        H, TH, TX, E, ET = self.HEADER, self.THINK, self.TEXT, self.END, self.END_TURN
-        full = H + TH + THOUGHT + E + H + TX + ANSWER + E + ET
-
-        def script(prompt, pass_n):
-            if prompt.endswith(E + H):
-                return TX + ANSWER + E + ET        # the wrap opened the model turn: the answer block follows
-            if prompt.endswith(E) and TH in prompt:
-                return H + TX + ANSWER + E + ET
-            idx = prompt.rfind(H + TH)
-            if idx >= 0:
-                said = prompt[idx:]
-                return full[len(said):]
-            return full
-
-        for label, fit, max_tokens in (("fit_max_tokens", True, 2000), ("omitted_max_tokens", False, None)):
-            with self.subTest(label):
-                code, body, caps, prompts = self.run_budget(
-                    script, budget=20, fit_max_tokens=fit, takes_text=True, answer_room=100, max_tokens=max_tokens)
-                self.assertEqual(code, 200, body)
-                self.assertEqual(caps[0], 20)
-                self.assertEqual(body["choices"][0]["finish_reason"], "stop")
-                msg = body["choices"][0]["message"]
-                self.assertEqual(msg["content"], ANSWER)
-                self.assertEqual(len(msg["reasoning_content"]), 19)
-                self.assertTrue(self.tok.decode(prompts[-1]).endswith(THOUGHT[:19] + E + H))
-
-    def test_no_thinking_block_resumes_uncapped_on_pass2(self):
-        H, TX, E, ET = self.HEADER, self.TEXT, self.END, self.END_TURN
-        long_ans = "Answer " * 10
-        full = H + TX + long_ans + E + ET
-
-        def script(prompt, pass_n):
-            idx = prompt.rfind(H + TX)
-            return full[len(prompt[idx:]):] if idx >= 0 else full
-
-        code, body, caps, _ = self.run_budget(script, budget=15)
-        self.assertEqual(code, 200, body)
-        self.assertEqual(caps[0], 15)
-        self.assertEqual(caps[1], 2000 - 15)                    # uncapped once in content
-        self.assertEqual(body["choices"][0]["message"]["content"], long_ans)
-class GlmBudget(Budget, unittest.TestCase):
-    case = GlmCase
-
-
-if __name__ == "__main__":
-    unittest.main()
+class PlainBudget(Budget, unittest.TestCase):
+    case = PlainCase
 
 
 class TimedEngine(ScriptEngine):
@@ -332,7 +161,7 @@ class TimedEngine(ScriptEngine):
 
 class PassesRate(unittest.TestCase):
     def test_a_request_in_two_passes_reports_both_passes_rate(self):
-        case = QwenCase
+        case = PlainCase
         engine = TimedEngine(case, ANSWER)
         svc = Service(engine, case.tok, case.template, dialect=case.dialect)
         httpd = serve(svc, port=0)
@@ -355,3 +184,7 @@ class PassesRate(unittest.TestCase):
         self.assertLess(r["decode_tok_s"], 1000)
         t = svc.metrics()["totals"]
         self.assertEqual(t["decode_ms"], 200 + second)
+
+
+if __name__ == "__main__":
+    unittest.main()

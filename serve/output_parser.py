@@ -323,7 +323,7 @@ class OutputParser(CodeTracker):
         self.state = "reasoning" if thinking else "content"
         self.buf = ""
         self.lead = False
-        # A call written inside the thinking ends it (Qwen's own parsers take one). Text the model goes on to write
+        # A call written inside the thinking ends it (the model's own parsers take one). Text the model goes on to write
         # before its `</think>` is still its thinking, and that tag is not the answer's; the reply is past the thinking
         # all the same (the state is "content"), so a turn that ends on its call is not closed and written again.
         self.think_open = False      # a call ended the thinking before its `</think>`
@@ -688,7 +688,7 @@ class OutputParser(CodeTracker):
                 i = self.buf.find(self.think_close)
                 c = self.buf.find(self.call_open) if self.openers else -1
                 if 0 <= c and (i < 0 or c < i):
-                    # A call the model wrote inside its thinking ends the thinking, as Qwen's own parsers take one:
+                    # A call the model wrote inside its thinking ends the thinking, as the model's own parsers take one:
                     # at the start of a line, outside code, with the `\n<function=` behind it. A tag the thinking
                     # mentions in a sentence, in code, or without a name behind it is text the model writes about.
                     snap = self._snap()

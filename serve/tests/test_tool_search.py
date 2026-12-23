@@ -81,7 +81,7 @@ class SearchArguments(unittest.TestCase):
 class ToolSearchCallItem(unittest.TestCase):
     def test_dedicated_item_shape(self):
         names = request_tools({"tools": [TS_DECL]})[1]
-        asm = Assembler({}, "qwen4:latest", 0, names, False)
+        asm = Assembler({}, "glimmer:latest", 0, names, False)
         tc = ToolCall(name="tool_search", arguments={})
         evs = asm.feed(Event("tool_start", call=tc))
         evs += asm.feed(Event("tool_args", text='{"query": "update', call=tc))
@@ -102,7 +102,7 @@ class ToolSearchCallItem(unittest.TestCase):
         self.assertTrue(any(e["type"] == "response.completed" for e in evs))
 
     def test_function_calls_unchanged(self):
-        asm = Assembler({}, "qwen4:latest", 0, {"exec_command": (None, "exec_command", "function")}, False)
+        asm = Assembler({}, "glimmer:latest", 0, {"exec_command": (None, "exec_command", "function")}, False)
         tc = ToolCall(name="exec_command", arguments={})
         evs = asm.feed(Event("tool_start", call=tc))
         evs += asm.feed(Event("tool_args", text='{"cmd": "dir"}', call=tc))
@@ -119,7 +119,7 @@ class ToolSearchCallItem(unittest.TestCase):
 
     def test_unannounced_call(self):
         names = request_tools({"tools": [TS_DECL]})[1]
-        asm = Assembler({}, "qwen4:latest", 0, names, False)
+        asm = Assembler({}, "glimmer:latest", 0, names, False)
         tc = ToolCall(name="tool_search", arguments={"query": "goal complete"})
         evs = asm.feed(Event("tool_call", call=tc))
         evs += asm.finish({"finish": "stop"})
@@ -199,7 +199,7 @@ class RedeclareFoundTools(unittest.TestCase):
 
     def test_namespaced_call_leaves_with_its_namespace(self):
         names = request_tools({"tools": [TS_DECL], "input": [TSO1]})[1]
-        asm = Assembler({}, "qwen4:latest", 0, names, False)
+        asm = Assembler({}, "glimmer:latest", 0, names, False)
         tc = ToolCall(name="goals.update_goal", arguments={"status": "complete"})
         evs = asm.feed(Event("tool_call", call=tc))
         evs += asm.finish({"finish": "stop"})

@@ -83,7 +83,7 @@ Command line `--name`; the Where column says which config block takes it.
 | `cors-origin` | server | string, repeatable | none | Let web pages from this origin call `/v1/*`. |
 | `fit-max-tokens` | entry or engine | switch | off | Clamp `max_tokens` to the remaining context instead of a 400. |
 | `open` | server | switch | off | Open the web page when ready. |
-| `lazy` | server | switch | off | Start unloaded; load on the first request. Drops a sidecar encoder. |
+| `lazy` | server | switch | off | Start unloaded; load on the first request. |
 | `idle-unload` | entry or engine | seconds | off | Unload after this long idle. Frees VRAM for other programs. |
 | `idle-sleep` | entry or engine | seconds | off | Sleep after this long idle: VRAM freed, RAM kept, wake in seconds. Linux only. [running](../running.md#sleep---idle-sleep) |
 | `model-cache-mib` | server | MiB | off | Park a model the router switches away from in RAM, up to this many MiB over all parked models (least recently used out first), so switching back is a RAM copy and not an SSD load. Several models and Linux only. [models](models.md#parking-models-in-ram) |
@@ -160,7 +160,7 @@ namespace, supply its `namespace` alongside its `name`. The server offers only t
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
 | `gpu` | entry or engine | `"0"`, `"0,1"`, `"all"` | GPU 0 alone | Cards, numbered as `nvidia-smi`. The first is the main card; `all` is every visible card in order. Unset with more cards visible: one warning at start. `basalt` and `basalt-bench` take it too. [GPUs](gpus.md) |
-| `gpu-mode` | entry or engine | `"peer"`, `"split"`, `"pool"` (server only); `"tensor"` (Qwen4-35B-A3B and Mistral 5 Nano, two cards) | none | What the cards do together. Required when `gpu` names two or more cards, an error with one. `basalt` and `basalt-bench` take it too. [GPUs](gpus.md#modes) |
+| `gpu-mode` | entry or engine | `"split"`, `"pool"` (server only) | none | What the cards do together. Required when `gpu` names two or more cards, an error with one. `basalt` and `basalt-bench` take `split` too. [GPUs](gpus.md#modes) |
 | `gpu-share` | entry or engine | `"3,1"` | by the mode | Relative shares, one positive number per card in the order of `gpu`. `basalt` and `basalt-bench` take it too. [GPUs](gpus.md#shares) |
 | `peer-reserve-mib` | entry or engine | MiB, or a list | 600 | No effect: Muse Glimmer has no `peer` mode. [GPUs](gpus.md) |
 
@@ -203,7 +203,7 @@ Unless `relaxed-drafting` is on, output is exactly plain decoding's.
 <!-- flag rows: server engine -->
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `max-running` | entry or engine | 1..64 | 1 | The most requests that run at once, vLLM's `max_num_seqs` (running.md). 1 given is the same as leaving it out, on every model. The batch windows and the slots' shared buffers are sized for it at start, so more slots reserve more memory. Slots come from the model's KV pool, made beside one conversation of the whole `max-context`, on one card or several: a card that cannot hold them all beside it gets fewer (the start log says how many), never a smaller context. GLM and ERNIE run one slot and refuse it. |
+| `max-running` | entry or engine | 1..64 | 1 | The most requests that run at once, vLLM's `max_num_seqs` (running.md). 1 given is the same as leaving it out, on every model. The batch windows and the slots' shared buffers are sized for it at start, so more slots reserve more memory. Slots come from the model's KV pool, made beside one conversation of the whole `max-context`, on one card or several: a card that cannot hold them all beside it gets fewer (the start log says how many), never a smaller context. |
 | `kv-pool` | entry or engine | true, `"full"` or a token count | true | A model with a KV pool backs every slot's cells from one pool, each slot reaching the whole `max-context`. `true`: it grows and shrinks with the conversations. A count (`300000`, `"300k"`, `"1M"`): that many tokens of KV held from start, a floor; above it the pool grows and shrinks as with `true`. `"full"`: each of `max-running` slots holds its whole `max-context`, all allocated at start and never trimmed (`max-running` 1 holds one). A floor that does not fit is refused with the largest count that does. |
 
 With `max-running` set, the JSON `/metrics` response gives `engine.batch_slots_asked` and `engine.batch_slots_granted`
@@ -258,7 +258,7 @@ In `/metrics`, `conversation.bytes` also includes the retained pageable reuse bu
 <!-- flag rows: server engine -->
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
-| `vision` | entry or engine | `off`, `dynamic`, `cpu`, GPU number | `off` | Image input. A GPU number runs a sidecar on that card (a slice of its expert cache). `cpu` is slow. Needs a model with a vision projector. 32 MiB and 64 megapixels per image. [running](../running.md#vision---vision) |
+| `vision` | entry or engine | `off`, `dynamic` | `off` | Image input. `dynamic` encodes inside the engine, on the main GPU. Needs a model file with an image encoder. 32 MiB and 64 megapixels per image. [running](../running.md#vision---vision) |
 | `vision-exe` | entry or engine | path | none | The sidecar encoder executable of a GPU-number or `cpu` `vision`. Default: `basalt-vision` (with the engine's suffix, `.exe` on Windows) beside the engine binary. |
 | `vision-cache-mib` | entry or engine | MiB | 1024 | Server cache for encoded images and videos per encoder. Raise it above the combined embedding size to reuse long videos. Active requests can exceed this budget. Zero drops entries after use. With `media-cache` on, verified bytes also occupy RAM. The engine handle cache has its own limit. |
 | `media-cache` | entry or engine | switch | off | With `vision` `dynamic`: an image seen before is sent to the engine as the embeddings it still holds, not encoded again, when the engine supports it. |

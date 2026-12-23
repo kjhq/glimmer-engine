@@ -159,12 +159,12 @@ class SharingTheGpu(unittest.TestCase):
         self.assertEqual(order, ["vision", "engine"])             # the encoder first, as at a start
         self.assertTrue(self.svc.vision.alive())
 
-    def test_crashed_vision_sidecar_restarts_for_next_image(self):
+    def test_a_crashed_vision_encoder_restarts_for_the_next_image(self):
         td = Path(tempfile.mkdtemp(prefix="basalt-vision-recover-"))
         self.addCleanup(lambda: shutil.rmtree(td, ignore_errors=True))
 
-        class CrashingSidecar:
-            mode = "cpu"
+        class CrashingEncoder:
+            mode = "dynamic"
             running = True
             restarts = 0
             failed_once = False
@@ -190,8 +190,8 @@ class SharingTheGpu(unittest.TestCase):
                 self.restarts += 1
                 self.running = True
 
-        self.svc.vision = CrashingSidecar()
-        # Engine is already loaded and holding VRAM; restarting only the vision sidecar must not trip
+        self.svc.vision = CrashingEncoder()
+        # Engine is already loaded and holding VRAM; restarting only the vision encoder must not trip
         # min_free_vram_mib or re-run before_load.
         mark = td / "before_load_ran"
         self.svc.before_load = [sys.executable, "-c", f"open({str(mark)!r}, 'w').close()"]
@@ -216,7 +216,7 @@ class SharingTheGpu(unittest.TestCase):
         self.assertFalse(mark.exists())
         self.assertTrue(self.svc.vision.alive())
 
-        # A request that already passed load() before the sidecar died still restarts it inside _encode_media().
+        # A request that already passed load() before the encoder died still restarts it inside _encode_media().
         self.svc.vision.running = False
         ids, _, _ = self.svc.prepare(
             [{"role": "user", "content": [

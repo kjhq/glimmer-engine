@@ -47,8 +47,8 @@ from serve.engine.mock import MockEngine  # noqa: E402
 from serve.config_edit import ConfigEditor  # noqa: E402
 from serve.config_text import ConfigText
 from serve.engine.process import ProcessEngine  # noqa: E402
-from serve.engine.vision import (EngineVision, Vision, child_env, engine_args, flag_refused, gpu_card_name,  # noqa: E402
-                                 VIDEO_MAX_TOKENS, gpu_text, gpus_in_play, model_plan, vision_card, vision_env, vision_item)
+from serve.engine.vision import (EngineVision, child_env, engine_args, flag_refused,  # noqa: E402
+                                 VIDEO_MAX_TOKENS, gpu_text, gpus_in_play, model_plan, vision_item)
 from serve.models import dialect_for  # noqa: E402
 from serve.handler import Server, listen_socket, serve  # noqa: E402
 from serve.security import (LOOPBACK_NAMES, allowed_hosts_of, api_key_from_file, api_key_of,  # noqa: E402
@@ -219,7 +219,7 @@ def print_gpu_plan(settings) -> int:
         fail(str(e))
     words = ["--serve", *words]
     if a.vision != "off":
-        words.append("--vision" if a.vision == "dynamic" else "--vision-external")
+        words.append("--vision")
     try:
         answer = model_plan(a.engine_bin, a.model, a.gpu, words, a.gpu_mode, a.gpu_share)
     except ValueError as e:
@@ -244,8 +244,7 @@ def check_model(a, file_engine: list[str], cli_engine: list[str], used_argv: lis
         mode = a.vision
         spec = modelfile.ModelSpec(a.model, alias=a.alias, gpu=a.gpu,
                                    vision=False if a.mock_engine or mode == "off" else mode,
-                                   engine_words=tuple(file_engine + cli_engine),
-                                   vision_exe=a.vision_exe)
+                                   engine_words=tuple(file_engine + cli_engine))
         try:
             cfg.update(modelfile.model_config(spec, a.engine_bin))
         except (OSError, ValueError, KeyError) as e:
@@ -271,10 +270,6 @@ def check_model(a, file_engine: list[str], cli_engine: list[str], used_argv: lis
                     raise ModelError(f"{a.model}: max-running names {len(cards)} counts for "
                                      f"{len(cfg['pool_plans'])} pool cards: give one per card, in the order of gpu")
                 cfg["max_running_cards"] = list(cards)
-            card = vision_card(mode)
-            if card is not None:                       # a numbered sidecar card: the engine's sm_120 rule is the
-                if gpu_card_name(card) is None:        # engine's; the sidecar is its own build and says whether
-                    raise ModelError(f"vision: GPU {card} is not found by nvidia-smi")   # the sidecar checks the card itself
             for note in plan.get("notes") or []:
                 lines.append(f"[server] {note}")
             if plan.get("warning"):
@@ -323,15 +318,6 @@ def tokenizer_of(files: dict):
     return ST.Tokenizer(tokens, merges, types, pre=pre)
 
 
-def drop_sidecar_vision(cfg: dict) -> None:
-    """Only a sidecar encoder holds VRAM before the first request; `dynamic` encodes inside the engine, which the
-    request loads first anyway."""
-    if not cfg.get("vision") or cfg["vision"].get("mode") == "dynamic":
-        return
-    print(tagged("warning", "lazy loading drops a sidecar image encoder, vision off; --vision dynamic stays on"), flush=True)
-    del cfg["vision"]
-
-
 def engine_echo(engine):
     """The tail callback that repeats the engine log's warnings and errors (and the indented lines of an error's
     report) in the server window once the engine is ready; what it wrote while loading is the load bars' business."""
@@ -374,8 +360,7 @@ def debug_trace_words(debug: bool, known, margs: list[str]) -> list[str]:
 
 
 def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
-    """The Service of one checked model, unloaded. With several models a numbered vision sidecar waits for its model's
-    turn too."""
+    """The Service of one checked model, unloaded."""
     from serve.engine import modelfile
     files = cfg.get("tokenizer")
     if files is None:                                   # the mock engine: a directory, or the byte tokenizer without one
@@ -402,8 +387,6 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
         vision = None
         env = child_env(cfg)
         sampling_defaults = {**sampling_defaults_from_config(cfg), **a.sampling_launch}
-        if a.lazy and not multi:
-            drop_sidecar_vision(cfg)
         shown = [x for x in cfg["items"] if x not in cfg.get("shared_items", ())]
         shown += sampling_items(sampling_defaults) + [x for x in [vision_item(cfg.get("vision"), cfg)] if x]
         from serve.config import unfiltered_penalty
@@ -414,11 +397,7 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
         for line in cfg["start_lines"]:
             print(line, flush=True)
         if cfg.get("vision"):
-            mode = cfg["vision"].get("mode")
-            if mode == "dynamic":
-                vision = EngineVision({**cfg["vision"], "media_cache": a.media_cache})
-            else:
-                vision = Vision(cfg["vision"], log=cfg.get("log"), env=vision_env(env, mode), start=not multi)
+            vision = EngineVision({**cfg["vision"], "media_cache": a.media_cache})
             vision.cache_limit = a.vision_cache_mib << 20
         if a.lazy and not multi:
             print(tagged("model", "unloaded, the first request loads it"), flush=True)
@@ -455,7 +434,7 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
                                      "skip": lambda line: load_progress(line) is not None}, daemon=True).start()
         else:
             ProcessEngine.stderr_sink = lambda line: logs.add("eng", line)
-        if isinstance(vision, EngineVision):
+        if vision is not None:
             vision.attach(engine)
     else:
         engine, vision, sampling_defaults = MockEngine(tok, a.script or [
@@ -464,7 +443,7 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
     # the model's exported template, else the bundled one
     template = files["chat_template.jinja"].decode("utf-8") if "chat_template.jinja" in files else \
         (ROOT / "serve/chat_template.jinja").read_text(encoding="utf-8")
-    dialect = dialect_for(cfg.get("arch"), template, cfg.get("chat_protocol"))
+    dialect = dialect_for(cfg.get("arch"))
     if cfg.get("tokenizer") is not None and "chat_template.jinja" not in files and dialect.uses_template_source:
         print(tagged("model", f"{cfg.get('model_name', 'basalt')}: no chat template in pack; using bundled template"), flush=True)
     svc = Service(engine, tok, Lazy(lambda: dialect.template(template)),
@@ -481,13 +460,10 @@ def build_model(a, cfg: dict, logs, multi: bool, known) -> Service:
     svc.reasoning_wrap_up_mode = a.reasoning_wrap_up
     svc.answer_room = a.answer_room
     svc.reasoning_effort = a.reasoning_effort
-    svc.terse = a.terse
     svc.thinking_loop_tokens = a.thinking_loop_tokens
     svc.thinking_max_codeblocks = a.thinking_max_codeblocks
-    svc.force_call_on_reopen = a.force_call_on_reopen
     svc.gpu_indices = gpus_in_play(cfg, engine_args(cfg) if not a.mock_engine else [])   # the cards /metrics reads
     svc.gpu_index = svc.gpu_indices[0]
-    svc.vision_card = vision_card(cfg["vision"].get("mode")) if cfg.get("vision") else None   # a numbered sidecar's card
     svc.kv_formats = cfg.get("kv")
     # what the console's model menu shows: the cards and whether it reads video, and in its tooltip the KV type and slots;
     # the cards' nvidia-smi numbers name them for the chat's Salty

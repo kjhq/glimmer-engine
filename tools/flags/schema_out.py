@@ -15,8 +15,7 @@ VERSION = 2   # the config file's "version" (serve/config.py CONFIG_VERSION)
 SCALAR = {"type": ["string", "number"]}
 # the server options whose config value has a form of its own (serve/config.py option_words)
 OWN_FORMS = {
-    "vision": {"type": ["string", "integer", "null"]},
-    "vision-exe": {"type": "string"},
+    "vision": {"type": ["string", "null"]},
     "answer-room": {"type": ["string", "integer"]},
     "gpu": {"anyOf": [SCALAR, {"type": "array", "items": {"type": "number"}}]},
     "gpu-share": {"anyOf": [SCALAR, {"type": "array", "items": {"type": "number"}}]},

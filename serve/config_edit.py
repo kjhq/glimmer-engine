@@ -422,9 +422,7 @@ class ConfigEditor:
     def _check_cards(self, changes: dict) -> None:
         """ValueError for a card this machine does not have, where the server knows its cards."""
         cards = self.cards()
-        for key in ("gpu", "vision") if cards else ():
-            if key == "vision" and "CUDA_VISIBLE_DEVICES" in os.environ:
-                continue                                # nvidia-smi's own numbers, not places in that list
+        for key in ("gpu",) if cards else ():
             asked = [int(x) for x in gpu_text(changes.get(key)).split(",") if x.strip().isascii() and x.strip().isdigit()]
             missing = [n for n in asked if n not in [c["index"] for c in cards]]
             if missing:

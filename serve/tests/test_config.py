@@ -143,7 +143,7 @@ class ConfigFile(unittest.TestCase):
         path = conf({"server": {"port": 9000, "open": True},
                      "engine": {"gpu": [0, 1], "gpu-mode": "split", "gpu-share": [3, 1], "kv": "int8",
                                 "reproducible": True, "layer-range": [3, 9]},
-                     "models": [{"model": "my pack.basalt", "alias": "demo", "seed": 7, "vision": "cpu",
+                     "models": [{"model": "my pack.basalt", "alias": "demo", "seed": 7, "vision": "dynamic",
                                  "max-running": 2, "kv-pool": "full", "reproducible": False, "kv": "fp16"}]})
         flags = {"--layer-range", "--kv", "--max-running", "--kv-pool"}
         with mock.patch("serve.config.engine_flags_of", return_value=flags):
@@ -202,11 +202,11 @@ class ConfigFile(unittest.TestCase):
 
     def test_blocks(self):
         cfg = load_config_file(conf({"version": 2, "server": {"port": 9000, "lazy": False, "allowed-host": ["a", "b"]},
-                                     "engine": {"--kv": "int8", "reproducible": True, "vision": 2},
+                                     "engine": {"--kv": "int8", "reproducible": True, "vision": "dynamic"},
                                      "models": [{"model": "m.basalt", "max-context": 32768, "--gpu": "0,1"}]}), build_parser())
         self.assertEqual(cfg.server_argv, ["--port", "9000", "--allowed-host", "a", "--allowed-host", "b"])
         entry = cfg.models[0]
-        self.assertEqual(entry.argv[:2], ["--vision", "2"])
+        self.assertEqual(entry.argv[:2], ["--vision", "dynamic"])
         self.assertEqual(entry.argv[-2:], ["--gpu", "0,1"])
         self.assertEqual(entry.shared_words, ["--kv", "int8", "--reproducible"])
         self.assertEqual(entry.own_words, ["--max-context", "32768"])
@@ -360,8 +360,8 @@ class ConfigFile(unittest.TestCase):
 
     def test_the_command_line_applies_to_every_model(self):
         p = conf({"models": [{"model": "a.basalt", "max-running": 2, "max-context": 8192}, {"model": "b.basalt"}]})
-        (a, _, afile, acli), (b, _, _, bcli) = model_settings(build_parser(), ["--config", p, "--vision", "cpu", "--kv", "int8"])
-        self.assertEqual((a.vision, b.vision), ("cpu", "cpu"))
+        (a, _, afile, acli), (b, _, _, bcli) = model_settings(build_parser(), ["--config", p, "--vision", "dynamic", "--kv", "int8"])
+        self.assertEqual((a.vision, b.vision), ("dynamic", "dynamic"))
         self.assertEqual(acli, ["--kv", "int8"])
         self.assertEqual(bcli, ["--kv", "int8"])
         self.assertEqual(flag_value(afile, "--max-context"), "8192")
@@ -376,7 +376,7 @@ class ConfigFile(unittest.TestCase):
                          ({"models": [{"alias": "x"}]}, 'models\\[0\\]: "model" names'),
                          ({"models": [{"model": 3}]}, 'models\\[0\\]: "model" names'),
                          ({"models": [entry, {"model": "b", "port": 1}]}, "models\\[1\\].port: a server option"),
-                         ({"models": [{"model": "b", "vision": True}]}, "vision: use one of"),
+                         ({"models": [{"model": "b", "vision": True}]}, "vision: use off or dynamic"),
                          ({"models": [{"model": "b", "max-running": [1]}]}, "one value"),
                          ({"models": [{"model": "b", "fit-max-tokens": 1}]}, "true or false"),
                          ({"models": [entry], "server": {"nope": 1}}, "not a server option"),
@@ -759,8 +759,8 @@ class EveryOption(unittest.TestCase):
             return 7
         if act.dest == "answer_room":
             return 7
-        if act.type is vision_setting:                      # --vision: a GPU number is a valid sample
-            return "1"
+        if act.type is vision_setting:
+            return "dynamic"
         if act.type is video_tokens:
             return 1024
         if act.type is float or act.type is cost_rate:   # --cost-*: a price per million tokens

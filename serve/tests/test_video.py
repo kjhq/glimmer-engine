@@ -17,7 +17,7 @@ from serve.engine.mock import MockEngine
 from serve.engine.process import ProcessEngine
 from serve.engine.vision import VideoRows, video_rows
 from serve.frontend import ChatTemplate, anthropic_to_messages, media_of, openai_to_messages
-from serve.models.deepseek41 import DeepSeek41
+from serve.models.plain import Plain
 from serve.service import Service
 from serve.tool_calls import forced_call
 from serve.util.text import ByteTokenizer
@@ -29,7 +29,7 @@ CTX = 4096
 class FakeVision:
     """An encoder that says it reads video and answers each item with fixed rows; it records what it was given."""
 
-    mode = "cpu"
+    mode = "dynamic"
 
     def __init__(self, d, state="on FFmpeg 8 (test)", video=VideoRows(2, 3, [0.25, 1.375]), image_rows=4):
         self.dir, self.state, self.video, self.image_rows, self.jobs = Path(d), state, video, image_rows, []
@@ -108,7 +108,7 @@ class Prompt(unittest.TestCase):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 ids, _, _ = svc.prepare(user({"type": "text", "text": "watch "}, VIDEO), None, {})
-            self.assertRegex(output.getvalue(), r"images=0 videos=1 image_tokens=0 vision_mode=cpu media_ms=\d+\.\d")
+            self.assertRegex(output.getvalue(), r"images=0 videos=1 image_tokens=0 vision_mode=dynamic media_ms=\d+\.\d")
             self.assertNotIn("clip.mp4", output.getvalue())
             text = tok.decode(ids)
             pads = "<|video_pad|>" * 3
@@ -127,7 +127,7 @@ class Prompt(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 ids, _, _ = svc.prepare(user({"type": "image", "source": "a.png"}, {"type": "text", "text": "then"},
                                              dict(VIDEO, fps=1, max_frames=8)), None, {})
-            self.assertRegex(output.getvalue(), r"images=1 videos=1 image_tokens=4 vision_mode=cpu media_ms=\d+\.\d")
+            self.assertRegex(output.getvalue(), r"images=1 videos=1 image_tokens=4 vision_mode=dynamic media_ms=\d+\.\d")
             self.assertNotIn("a.png", output.getvalue())
             self.assertNotIn("clip.mp4", output.getvalue())
             self.assertEqual([(k, o) for k, _, o in vision.jobs],
@@ -165,7 +165,9 @@ class Refusals(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             _, svc = service(FakeVision(d))
             self.refused(service(None)[1], user(VIDEO), "without image input")
-            self.refused(service(FakeVision(d), DeepSeek41())[1], user(VIDEO), "reads no video")
+            no_video = Plain()
+            no_video.video_pad = ""
+            self.refused(service(FakeVision(d), no_video)[1], user(VIDEO), "reads no video")
             self.refused(service(FakeVision(d, state="off no FFmpeg libraries found (tried libavformat.so.62)"))[1],
                          user(VIDEO), "cannot read video: no FFmpeg libraries found")
             self.refused(svc, [{"role": "system", "content": [VIDEO]}, {"role": "user", "content": "hi"}], "system prompt")
@@ -191,7 +193,7 @@ class Refusals(unittest.TestCase):
 class CountVision:
     """FakeVision's shape without the file: the count reads a video's rows, never its embeddings."""
 
-    mode = "cpu"
+    mode = "dynamic"
 
     def __init__(self, state="on FFmpeg 8 (test)", video=VideoRows(2, 3, [0.25, 1.375])):
         self.state, self.video = state, video
@@ -231,8 +233,7 @@ class Count(unittest.TestCase):
                 count = svc.count_media_tokens(msgs, tools, kwargs, force, None, media_of(msgs))
                 self.assertEqual(count, len(ids))                    # delta 0: the count is the prompt the engine reads
             counts[name] = count
-        opening = svc.dialect.nothink_lead + forced_call({"type": "tool", "name": "get_weather"}, [tool],
-                                                         svc.dialect.forced_opening)[1]
+        opening = forced_call({"type": "tool", "name": "get_weather"}, [tool], svc.dialect.forced_opening)[1]
         self.assertEqual(counts["forced"] - counts["auto"], len(tok.encode(opening, parse_special=True)))
 
 

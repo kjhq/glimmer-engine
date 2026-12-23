@@ -1,7 +1,6 @@
 """The thinking of a reply: the loop watch, a pass's sampling, the cap a text prompt settles and the close that ends it."""
 from __future__ import annotations
 
-from serve.api.logit_bias import REQUEST_KEY as BIAS_KEY
 from serve.prompt import CTX_SLACK, overflow_error
 
 
@@ -90,7 +89,7 @@ class ServiceThink:
         return max_new, cap, budget, budget_ready
 
     def _continuation(self, *, ended_thinking, wrap, resumed, quoted, force, room_left, parser, tail, n, thought,
-                      thinking_n, looped, asked, reopened, loop_reason, run_n, marker, answer_lead=None):
+                      thinking_n, looped, asked, loop_reason, run_n, marker, answer_lead=None):
         """The token ids a pass that stopped early goes on with: the thinking closed (the turn ended in it, the budget
         or a loop or answer now wrapped it up), nothing (the pass stopped at a split tag or character), a quoted
         marker, or the forced call's opening. The next prompt extends this one, so the engine keeps its prefix.
@@ -99,7 +98,7 @@ class ServiceThink:
         close_n = 0
         lead = self.dialect.answer_lead if answer_lead is None else answer_lead
         if ended_thinking:
-            if (self.dialect.thinks_in_blocks or self.dialect.closes_message_for_call) and force:
+            if self.dialect.closes_message_for_call and force:
                 close_ids = self.tok.encode(self.dialect.reasoning_close, parse_special=True)
                 close_n = len(close_ids)
                 extra = close_ids + self.tok.encode(force, parse_special=True)
@@ -114,7 +113,7 @@ class ServiceThink:
                 (self.wrap_up_text() or self.dialect.reasoning_close)
 
             def closing(text):
-                if (self.dialect.thinks_in_blocks or self.dialect.closes_message_for_call) and force:
+                if self.dialect.closes_message_for_call and force:
                     ids = self.tok.encode(text, parse_special=True)
                     return ids, len(ids), ids + self.tok.encode(force, parse_special=True)
                 return [], 0, self.tok.encode(text + (force or lead), parse_special=True)
@@ -130,8 +129,6 @@ class ServiceThink:
                 print(f"[server] answer now: closing the thinking after {thinking_n} tokens", flush=True)
             elif looped:
                 print(f"[server] thinking {loop_reason or f'repeated one token {run_n} times'}, ending it", flush=True)
-            elif reopened:
-                print(f"[server] thinking reopened after {thinking_n} tokens with no answer or call, closing it and forcing a call", flush=True)
             else:
                 print(f"[server] thinking budget reached ({thought} tokens), wrapping up", flush=True)
         elif resumed:
@@ -144,8 +141,8 @@ class ServiceThink:
             print(f"[server] the answer ended inside a quote, continuing after {marker}", flush=True)
         else:
             # the thinking closed itself: the call opens after the blank line the template puts
-            # before a call (or after closing an open block on a block-structured dialect)
-            if (self.dialect.thinks_in_blocks or self.dialect.closes_message_for_call) and parser.state == "content":
+            # before a call (or after closing an open block on a message-structured dialect)
+            if self.dialect.closes_message_for_call and parser.state == "content":
                 close_ids = self.tok.encode(self.dialect.reasoning_close, parse_special=True)
                 close_n = len(close_ids)
                 extra = close_ids + self.tok.encode(force, parse_special=True)
@@ -161,19 +158,3 @@ class ServiceThink:
             if room_left - len(extra) < 1:
                 return extra, close_n, force, "room"        # no room for the call: "length"
         return extra, close_n, force, None
-
-    def _ban_reasoning(self, sampling):
-        """Keep the answer phase after a forced close by banning the thinking header for this turn."""
-        if self.dialect.reasoning_ban:
-            info = getattr(self.engine, "info", None)
-            if getattr(self.engine, "batch", 0):
-                allowed = isinstance(info, dict) and info.get("slot_bias") and info.get("logit_bias")
-            else:
-                allowed = not (isinstance(info, dict) and "context" in info and not info.get("logit_bias"))
-            if allowed:
-                ban_ids = self.tok.encode(self.dialect.reasoning_ban, parse_special=True)
-                if len(ban_ids) == 1:
-                    bias = dict((sampling or {}).get(BIAS_KEY) or {})
-                    bias[ban_ids[0]] = -100.0
-                    sampling = {**(sampling or {}), BIAS_KEY: bias}
-        return sampling

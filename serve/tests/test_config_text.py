@@ -198,7 +198,7 @@ class Text(unittest.TestCase):
     def test_what_only_the_servers_machine_changes(self):
         """Every by_hand flag, in every block and spelling, set, changed and taken out."""
         places = {"server": ('"port": 8080', '"port": 8080, '), "engine": ('"kv": "fp8"', '"kv": "fp8", '), "entry": ('"alias": "a"', '"alias": "a", ')}
-        self.assertLessEqual({"host", "allowed-host", "cors-origin", "image-dir", "vision-exe", "engine-bin", "totals-file", "trace-dir",
+        self.assertLessEqual({"host", "allowed-host", "cors-origin", "image-dir", "engine-bin", "totals-file", "trace-dir",
                               "draft-log"}, BY_HAND)
         for key in sorted(BY_HAND):
             for block, (old, new) in places.items():
@@ -270,7 +270,7 @@ class Routes(unittest.TestCase):
         self.path.write_text(TEXT)
         near = self.post("/api/config/read", {}, **lan)[1]
         self.assertEqual((near["why"], "//" in near["text"], "s3cret" in json.dumps(near)), ("", True, False))
-        for old, new, key in (('"port": 8080', '"port": 8080, "host": "0.0.0.0"', "host"), ('"alias": "a"', '"vision-exe": "/bin/x"', "vision-exe")):
+        for old, new, key in (('"port": 8080', '"port": 8080, "host": "0.0.0.0"', "host"), ('"alias": "a"', '"trace-dir": "/x"', "trace-dir")):
             body = {"text": near["text"].replace(old, new), "revision": near["revision"]}
             self.assertIn(key, [p.get("by_hand") for p in self.post("/api/config/check", body, **lan)[1]["problems"]])
             self.assertEqual(self.post("/api/config/save", body, **lan)[0], 400)

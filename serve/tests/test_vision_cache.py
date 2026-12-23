@@ -1,4 +1,4 @@
-"""The encoded-image cache on the sidecar and `--vision dynamic` paths."""
+"""The encoded-image cache (`--vision dynamic`)."""
 import builtins
 import hashlib
 import shutil
@@ -9,7 +9,7 @@ from unittest import mock
 
 from serve.engine import media_file, vision
 from serve.engine.media_file import MEDIA_HEAD, MEDIA_MAGIC, Media, ReadMedia, VideoRows
-from serve.engine.vision import EngineVision, Vision
+from serve.engine.vision import EngineVision
 
 SVE = b"sve"
 BUDGET = 64 * len(SVE)
@@ -53,18 +53,6 @@ class RecordingEng(Eng):
         return super().encode_images(jobs)
 
 
-def sidecar():
-    v = Vision.__new__(Vision)
-    v._init_workdir("basalt-vision")
-    v.lock, v.cache, v.cache_bytes, v.pinned, v.videos, v.seen = threading.Lock(), {}, 0, {}, {}, ReadMedia()
-
-    def enc(img, out):
-        out.write_bytes(SVE)
-        return "OK 7 2 2 5"
-    v._enc = enc
-    return v
-
-
 def dynamic():
     v = EngineVision({})
     v.attach(Eng())
@@ -80,14 +68,8 @@ def handed(v) -> list:
 
 def encodes_as(v, rows) -> None:
     """From here on an image's bytes are encoded as `rows` of them."""
-    if isinstance(v, EngineVision):
-        v.engine = Eng()
-        v.engine.rows = rows
-    else:
-        def enc(img, out):
-            out.write_bytes(rows(img.read_bytes()))
-            return "OK 7 2 2 5"
-        v._enc = enc
+    v.engine = Eng()
+    v.engine.rows = rows
 
 
 def key(name):
@@ -98,7 +80,7 @@ def blobs(names):
     return [n.encode() for n in names]
 
 
-PATHS = {"sidecar": sidecar, "dynamic": dynamic}
+PATHS = {"dynamic": dynamic}
 
 
 class BothPaths(unittest.TestCase):
@@ -541,7 +523,7 @@ class VisionCache(BothPaths):
                 self.assertEqual(len(norm_calls), 2)
 
     def test_raw_keys_map_stays_bounded(self):
-        v = sidecar()
+        v = dynamic()
         try:
             v.raw_keys = {}
             v.normalize = lambda raw: b"norm:" + raw

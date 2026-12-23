@@ -11,7 +11,7 @@ from typing import Iterator
 
 from serve.engine.errors import EngineDied, EngineError, EngineSilent, KvRoomRefused
 from serve.api.grammar import GPROMPT_KEY, REQUEST_KEY as GRAMMAR_KEY
-from serve.frontend import Event, OutputParser, ends_in_a_quote, forced_call
+from serve.frontend import Event, OutputParser, ends_in_a_quote
 from serve.prompt import CLIP_KEY, CTX_SLACK, REPLY_KEY, PromptText
 from serve.markup import TOOL_RETRY_MIN_ROOM, ToolMarkupHold, dead_markup_tail, markup_names, tool_retry_note
 from serve.util.text import IM_END, Detokenizer, StopMatcher, stop_strings
@@ -60,14 +60,11 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
         if live is not None:
             live.thinking = bool(thinking)
         spec = (sampling or {}).get(GRAMMAR_KEY)
-        if not thinking and self.grammar_engine and (self.dialect.thinks_in_blocks or (
-                (self.dialect.grammar_bans_thinking or (force and self.dialect.closes_message_for_call))
-                and isinstance(spec, dict))):
+        if not thinking and self.grammar_engine and isinstance(spec, dict) and (
+                self.dialect.grammar_bans_thinking or (force and self.dialect.closes_message_for_call)):
             # the grammar guard lets a reply think only when the request does: it holds the reply from its first token
-            # and never opens a thinking block. A reply of blocks without a grammar gets the one that only forbids
-            # thinking
-            sampling = {**(sampling or {}), GRAMMAR_KEY: dict(
-                spec if isinstance(spec, dict) else {"kind": "text", "calls": bool(tools)}, think=False)}
+            # and never opens a thinking block
+            sampling = {**(sampling or {}), GRAMMAR_KEY: dict(spec, think=False)}
         budget = self.reasoning_budget(sampling) if thinking else None
         budget_asked = budget           # the request's own budget, before the answer room
         budget_req = sampling
@@ -119,20 +116,11 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                 out.append(ev)
             return hold.push(out)
         has_grammar = isinstance((sampling or {}).get(GRAMMAR_KEY), dict)
-        one_call = self.dialect.forced_call_ends_reply and bool(force) and force.rstrip().endswith(">")     # a named choice: the reply is that one call
         opening = []                                    # without thinking the prompt ends with the forced opening:
         forced_now = bool(force and not thinking)
-        opening_text = (self.dialect.nothink_lead + force) if forced_now else ""
+        opening_text = force if forced_now else ""
         if forced_now:                                  # the parser reads it as if the model had written it
             opening, force = parser.feed(self.as_written(opening_text)), None
-        reopen_force = None                             # the opening that forces a call when thinking reopens (force_call_on_reopen)
-        left_thinking = False                           # a thinking block closed with no answer or call after it
-        was_thinking = False                            # the model has thought in this reply
-        if self.force_call_on_reopen and thinking and tools and force is None and self.dialect.thinks_in_blocks:
-            try:
-                reopen_force = forced_call("required", tools, self.dialect.forced_opening)[1]
-            except ValueError:
-                reopen_force = None
         tail = ""                                       # the last characters written (the newlines before a call)
         reused0 = None                                  # reused prefix of the request's first engine run
         prompt_ms0 = None                               # the first engine run's prompt read time
@@ -265,7 +253,6 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                         over = False                    # the budget was reached in a pass it does not cap: stopping soon
                         looped = False                  # the wrap is for a repeated token or code-block limit, not the budget
                         loop_reason = ""                # human-readable reason for the loop/stagnation wrap log line
-                        reopened = False                # the wrap is for a second thinking block: write a forced call
                         asked = False                   # the wrap is the client's answer now
                         drained = False                 # the pass ran to the engine's DONE
                         resumed = False                 # stopped for answer now, but not at a point to close: go on
@@ -305,11 +292,9 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                                         ended_thinking = True
                                         break
                                     if (force and not detok.pending()
-                                            and ((self.dialect.thinks_in_blocks and not parser.buf
-                                                  and parser.state in ("between", "content"))
-                                                 or (self.dialect.closes_message_for_call
-                                                     and ((parser.state == "content" and not parser.buf)
-                                                          or parser.state == "header")))):
+                                            and self.dialect.closes_message_for_call
+                                            and ((parser.state == "content" and not parser.buf)
+                                                 or parser.state == "header")):
                                         n -= 1              # the end token is not part of the reply
                                         opens = True
                                         break
@@ -371,18 +356,6 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                                     loop_reason = think_stagnated or f"repeated one token {watch.run_n} times"
                                     watch.reset_fences()
                                     break
-                                if reopen_force:
-                                    if any(ev.kind in ("tool_start", "tool_call")
-                                           or (ev.kind == "content" and (ev.text or "").strip()) for ev in evs):
-                                        reopen_force = None  # the model answered or called on its own: leave it
-                                    elif parser.state != "reasoning":
-                                        left_thinking = left_thinking or was_thinking   # a block that thought, then closed
-                                    else:
-                                        if left_thinking and not parser.buf and not detok.pending():
-                                            force, reopen_force = reopen_force, None
-                                            wrap = reopened = True   # a second thinking block with nothing said: close it, write the call
-                                            break
-                                        was_thinking = True
                                 if (thinking_closed and reopen_closes < 2 and parser.state == "reasoning"
                                         and not parser.buf and not detok.pending()
                                         and self.dialect.answer_lead_for(None) != self.dialect.answer_lead_for(tools)):
@@ -390,9 +363,6 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                                     loop_reason = "reopened after closing"
                                     forced_answer_lead = self.dialect.answer_lead_for(None)
                                     reopen_closes += 1
-                                    break
-                                if one_call and any(ev.kind == "tool_call" for ev in evs):
-                                    finish = "stop"         # no second call after a forced one
                                     break
                                 if (phase_thinking and not phase_stopped and parser.state != "reasoning"
                                         and not (parser.state in UNOPENED and not thinking_n and not answered)
@@ -436,10 +406,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                                 if force:
                                     if any(ev.kind in ("tool_start", "tool_call") for ev in evs):
                                         force = None    # the model is writing a call of its own
-                                    elif ((parser.state == "content"
-                                           or (self.dialect.thinks_in_blocks and state0 == "reasoning"
-                                               and parser.state == "between"))
-                                          and not parser.buf and not detok.pending()):
+                                    elif parser.state == "content" and not parser.buf and not detok.pending():
                                         opens = True    # at a clean point right after the thinking
                                         break
                             else:
@@ -564,7 +531,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                         extra, close_n, force, stop = self._continuation(
                             ended_thinking=ended_thinking, wrap=wrap, resumed=resumed, quoted=quoted, force=force,
                             room_left=room_left, parser=parser, tail=tail, n=n, thought=thought, thinking_n=thinking_n,
-                            looped=looped, asked=asked, reopened=reopened, loop_reason=loop_reason, run_n=watch.run_n,
+                            looped=looped, asked=asked, loop_reason=loop_reason, run_n=watch.run_n,
                             marker=marker, answer_lead=lead)
                         if stop == "stop":
                             finish = "stop"
@@ -572,7 +539,7 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                         if stop == "room":
                             room_exhausted = True
                             break                       # no room to answer: "length"
-                        if wrap and not (ended_thinking or asked or reopened):
+                        if wrap and not (ended_thinking or asked):
                             wrap_up = wrap_up or ("loop" if looped else "budget")
                         for t in extra:
                             n += 1
@@ -588,8 +555,6 @@ class Service(ServiceLoad, ServiceStatus, ServicePrompt, ServiceRaw, ServiceTurn
                             self._note(n, evs, st, rate)
                             for ev in evs:
                                 yield "event", ev
-                        if ended_thinking or wrap:
-                            sampling = self._ban_reasoning(sampling)
                         if live is not None:
                             live.state = "thinking" if (
                                 parser.state == "reasoning"

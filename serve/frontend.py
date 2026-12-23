@@ -80,7 +80,7 @@ class ChatTemplate:
 # ------------------------------------------------------------------------------------------------ requests
 class TextParts(str):
     """Message text joined from several text parts, as every template reads it; `parts` keeps them for an encoder that
-    tokenizes each part on its own (Qwen4's)."""
+    tokenizes each part on its own."""
     parts: tuple[str, ...] = ()
 
     def __new__(cls, parts: list[str]):
@@ -755,7 +755,7 @@ def openai_to_messages(req: dict, late_system: bool = False) -> tuple[list[dict]
         kwargs["enable_thinking"] = False
     if "reasoning_effort" in template_kw:
         kwargs.update(effort_kwargs(template_kw["reasoning_effort"]))
-    # chat_template_kwargs.thinking is Qwen4's own name for enable_thinking and wins over it
+    # chat_template_kwargs.thinking is some clients' name for enable_thinking and wins over it
     if "enable_thinking" in template_kw and "thinking" not in template_kw and not template_kw["enable_thinking"]:
         kwargs["enable_thinking"] = False
     elif "thinking" in template_kw and not template_kw["thinking"]:
@@ -763,10 +763,6 @@ def openai_to_messages(req: dict, late_system: bool = False) -> tuple[list[dict]
     if kwargs.get("enable_thinking") is False:
         kwargs = {"enable_thinking": False}
     kwargs.update(preserve_kwargs(template_kw.get("preserve_reasoning")))
-    if "terse" in template_kw:                       # Qwen4: the Sharp terse block (opt-in)
-        if not isinstance(template_kw["terse"], bool):
-            raise ValueError(f"chat_template_kwargs.terse: expected true or false, not {template_kw['terse']!r}")
-        kwargs["terse"] = template_kw["terse"]
     return place_late_system(messages, late_system), tools, kwargs
 
 

@@ -402,21 +402,21 @@ class SessionDatePin(unittest.TestCase):
 
 class OtherDialectsUnaffected(unittest.TestCase):
     def test_a_dialect_with_no_session_date_pins_nothing(self):
-        from serve.models.qwen import Qwen
-        from serve.tests.test_reasoning_effort import qwen_service
+        from serve.models.plain import Plain
+        from serve.tests.test_reasoning_effort import plain_service
 
-        svc = qwen_service()
+        svc = plain_service()
         httpd = serve(svc, port=0)
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
         self.addCleanup(svc.stop)
         c = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=30)
         c.request("POST", "/v1/chat/completions",
-                  json.dumps({"model": "qwen", "messages": USER, "max_tokens": 5}),
+                  json.dumps({"model": "plain", "messages": USER, "max_tokens": 5}),
                   {"Content-Type": "application/json", "x-opencode-session-id": "s1"})
         self.assertEqual(c.getresponse().status, 200)
         self.assertEqual(len(httpd.router.session_dates), 0)
-        self.assertIsNone(Qwen().session_date())
+        self.assertIsNone(Plain().session_date())
 
 
 if __name__ == "__main__":

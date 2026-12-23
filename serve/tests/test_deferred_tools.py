@@ -8,7 +8,6 @@ from serve.api.grammar import grammar_spec
 from serve.engine.mock import MockEngine
 from serve.frontend import anthropic_to_messages, forced_call
 from serve.models.museglimmer import MuseGlimmer
-from serve.models.qwen4 import Qwen4
 from serve.service import Service
 from serve.util.text import ByteTokenizer
 
@@ -34,7 +33,7 @@ class DeferredTools(unittest.TestCase):
     def test_search_keeps_the_prompt_prefix_and_adds_the_schemas_at_the_result(self):
         first = EAGER + [{"name": "DeferredToolPlaceholder", "defer_loading": True}]
         history = result([ref("TaskUpdate"), ref("TaskCreate")])
-        for dialect, source in ((MuseGlimmer(), TEMPLATE), (Qwen4(), "")):
+        for dialect, source in ((MuseGlimmer(), TEMPLATE),):
             with self.subTest(dialect=dialect.name):
                 tok = ByteTokenizer()
                 svc = Service(MockEngine(tok, "ok"), tok, dialect.template(source), dialect=dialect)

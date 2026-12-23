@@ -7,16 +7,6 @@ from __future__ import annotations
 from serve import frontend
 
 
-CHAT_PROTOCOL_KEY = "tokenizer.chat_protocol"      # the pack's gguf_kv key naming the protocol its chat is written in
-PROTOCOL_PRETOKENIZERS = {"qwen4": "qwen4"}         # a pre-tokenizer only one chat protocol's models use -> that protocol
-
-
-def chat_protocol(kv: dict) -> str | None:
-    """The protocol a pack's chat is written in, from its gguf_kv: CHAT_PROTOCOL_KEY, else the one its pre-tokenizer
-    implies (a pack converted without the key: Qwen4's tokenizer is only Qwen4's)."""
-    return kv.get(CHAT_PROTOCOL_KEY) or PROTOCOL_PRETOKENIZERS.get(kv.get("tokenizer.ggml.pre"))
-
-
 class Dialect:
     name = ""
     uses_template_source = True             # template() reads the supplied Jinja source
@@ -28,9 +18,6 @@ class Dialect:
     def answer_lead_for(self, tools) -> str:
         """What opens the answer after a forced thinking close (`answer_lead` by default; may vary with `tools`)."""
         return self.answer_lead
-    reasoning_ban = ""                      # token text banned via logit_bias after a forced close so thinking cannot reopen
-    forced_call_ends_reply = False          # a named tool_choice ends the reply after its one call
-    nothink_lead = ""                       # text between a no-thinking prompt and a forced call's opening
     call_newlines = 2                       # newlines the model writes between its thinking and a call
     image_pad = "<|image_pad|>"             # the prompt token that stands for one row of an image's embeddings
     image_start = "<|vision_start|>"        # the token an image's pad run follows ("" : every pad is an image row)
@@ -41,12 +28,9 @@ class Dialect:
     vision_layers_key = ""                  # metadata for encoders stored with the text tensors instead of vision/mmproj
     effort_turn = ""                        # a trailing turn that states the reasoning effort ("{}" for its text)
     marked_controls: tuple[str, ...] = ()   # control tokens the reply parser reads by id, as the Detokenizer's marks
-    thinks_in_blocks = False                # its thinking is a block of its reply: the grammar is told when it is off
     closes_message_for_call = False         # a reply of messages: a forced call after an open text message first closes it
     grammar_bans_thinking = False           # thinking off: a request's grammar is told, so its think tag never opens
     none_keeps_tools = False                # tool_choice "none" leaves the tools in the prompt: the grammar keeps the reply from calling
-    minimal_effort = False                  # the template has a `minimal` level (else minimal is thinking off)
-    terse_block = False                     # the template has the Qwen Sharp terse block switch (`terse`)
     none_effort = False                     # the template has a `none` level that still opens a short thinking block
     late_system = False                     # a system message after the first keeps its role (else it is sent as the user's)
     capped_finish = False                   # the parser's finish() takes `capped`: the token cap ended the output
@@ -120,38 +104,12 @@ class Dialect:
         raise NotImplementedError
 
 
-def dialect_for(arch: str | None, template: str | None = None, protocol: str | None = None) -> Dialect:
-    """The dialect of a model file's architecture; None (no file: the mock engine) is the plain chat-template one. Qwen4's
-    and Qwen3.5's are both architecture qwen4exp: the pack's chat `protocol` (its metadata, CHAT_PROTOCOL_KEY)
-    says Qwen4's, else the model's own chat `template` does by what it writes."""
-    if arch == "deepseek41":
-        from serve.models.deepseek41 import DeepSeek41
-        return DeepSeek41()
-    if arch == "gemma4":
-        from serve.models.gemma4 import Gemma4
-        return Gemma4()
-    if arch == "ernie55":
-        from serve.models.ernie55 import Ernie55
-        return Ernie55()
-    if arch in ("glm5next", "glm5-next"):
-        from serve.models.glm5next import Glm5Next
-        return Glm5Next()
-    if arch in ("hy4flash", "hy_v4_flash"):
-        from serve.models.hy4flash import Hy4Flash
-        return Hy4Flash()
-    if arch == "mistral5":
-        from serve.models.mistral5 import Mistral5
-        return Mistral5()
+def dialect_for(arch: str | None) -> Dialect:
+    """The dialect of a model file's architecture; None (no file: the mock engine) is the plain chat-template one."""
     if arch == "museglimmer":
         from serve.models.museglimmer import MuseGlimmer
         return MuseGlimmer()
-    if arch == "inkling2":
-        from serve.models.inkling2 import Inkling2
-        return Inkling2()
-    if arch in ("qwen4exp", "qwen35", "qwen35moe", None):
-        from serve.models.qwen import Qwen
-        from serve.models.qwen4 import QWEN4_PROTOCOL, Qwen4, is_qwen4_template
-        if protocol == QWEN4_PROTOCOL or (template is not None and is_qwen4_template(template)):
-            return Qwen4()
-        return Qwen()
-    raise ValueError(f"no dialect for architecture {arch!r}")
+    if arch is None:
+        from serve.models.plain import Plain
+        return Plain()
+    raise ValueError(f"this server has no chat dialect for the model architecture {arch!r}: it serves Muse Glimmer only")

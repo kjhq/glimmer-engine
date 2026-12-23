@@ -80,7 +80,7 @@ Finding check_ram(unsigned long long total_mib, unsigned long long available_mib
     if (available_mib == 0) return {false, "RAM: " + total + " total, the available amount is unknown"};
     const std::string have = "RAM: " + total + " total, " + std::to_string(available_mib / 1024) + " GiB available";
     if (available_mib < kRamWarnMib)
-        return {false, have + ": experts that do not fit in VRAM are held in RAM, so close other programs or expect a small model", true};
+        return {false, have + ": saved conversations and the prompt cache are held in RAM, so close other programs", true};
     return {false, have};
 }
 
@@ -88,7 +88,7 @@ Finding check_wsl(const std::string& os_name) {
     if (os_name != "WSL2") return {};
     return {false,
             "WSL2 limits CUDA page-locked host memory far below guest RAM: lower --conversation-cache-mib / "
-            "--checkpoint-pool-mib or use --vision cpu if pinned allocations fail",
+            "--checkpoint-pool-mib if pinned allocations fail",
             true, "wsl"};
 }
 

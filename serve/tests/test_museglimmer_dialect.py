@@ -436,7 +436,7 @@ class ForcedCall(unittest.TestCase):
         self.assertEqual(parser.state, "content")
         extra, close_n, left, stop = svc._continuation(
             ended_thinking=False, wrap=False, resumed=False, quoted=False, force=force, room_left=100, parser=parser,
-            tail="", n=0, thought=0, thinking_n=0, looped=False, asked=False, reopened=False, loop_reason="", run_n=0,
+            tail="", n=0, thought=0, thinking_n=0, looped=False, asked=False, loop_reason="", run_n=0,
             marker="")
         self.assertEqual(extra, [EOM + START + "assistant", force])
         self.assertEqual((close_n, left, stop), (1, None, None))

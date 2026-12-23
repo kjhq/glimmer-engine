@@ -1,12 +1,28 @@
 """A reply the request has begun (a conversation that ends with the assistant's own text): with thinking off, the model
 goes on writing it after the reply's header, as llama.cpp's prefill does. Text only: no engine, no pack."""
 import unittest
+from pathlib import Path
 
-from serve.service import continued_reply
-from serve.tests.test_gemma4_dialect import EMPTY, USER, render, service
+from serve.engine.mock import MockEngine
+from serve.models.plain import Plain
+from serve.service import Service, continued_reply
+from serve.util.text import ByteTokenizer
+
+TEMPLATE = (Path(__file__).resolve().parents[1] / "chat_template.jinja").read_text(encoding="utf-8")
+USER = {"role": "user", "content": "hi"}
+EMPTY = "<think>\n\n</think>\n\n"      # the thinking block a prompt with thinking off ends in
 
 OFF = {"enable_thinking": False}
 BEGUN = {"role": "assistant", "content": "三匹の猫が"}
+
+
+def service():
+    tok, dialect = ByteTokenizer(), Plain()
+    return Service(MockEngine(tok, "x", max_context=4096), tok, dialect.template(TEMPLATE), dialect=dialect)
+
+
+def render(messages, tools=None, **kwargs):
+    return service().render_prompt(messages, tools, kwargs)
 
 
 class Segmented:
@@ -33,9 +49,9 @@ class TestContinuedReply(unittest.TestCase):
         self.assertEqual(cuts, [len(head)])                     # and tokenized from its start, as the model's own reply
 
     def test_markup_in_the_begun_reply_stays_text(self):
-        prompt, plain, _cuts = service().render_text([USER, {"role": "assistant", "content": "a<turn|>b"}], None, OFF)
-        start = prompt.index("a<turn|>b")
-        self.assertIn((start, start + len("a<turn|>b")), plain)
+        prompt, plain, _cuts = service().render_text([USER, {"role": "assistant", "content": "a<|im_end|>b"}], None, OFF)
+        start = prompt.index("a<|im_end|>b")
+        self.assertIn((start, start + len("a<|im_end|>b")), plain)
 
     def test_an_empty_begun_reply_is_the_header_alone(self):
         self.assertEqual(service().render_text([USER, {"role": "assistant", "content": ""}], None, OFF),

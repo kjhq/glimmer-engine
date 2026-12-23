@@ -45,8 +45,6 @@ class ServicePrompt:
         kwargs = self.minimal_off(kwargs)
         if kwargs.get("reasoning_effort") not in (None, ""):
             kwargs = dict(kwargs, reasoning_effort=self.dialect.effort_level(kwargs["reasoning_effort"]))
-        if self.terse and self.dialect.terse_block and "terse" not in kwargs:
-            kwargs = dict(kwargs, terse=True)              # the server's terse default; a request's own value wins
         return self.dialect.template_kwargs(kwargs)
 
     def effort_tiers(self) -> tuple[list[str], str | None]:
@@ -81,8 +79,8 @@ class ServicePrompt:
                 levels.setdefault(rendered, label)
         kwargs, rendered = request(None)
         default = "none" if kwargs.get("enable_thinking") is False else levels.get(rendered)
-        # a template whose `none` still thinks (`none_effort`) and renders what a listed tier renders, as Mistral 5's does (it has no
-        # switch: `none` asks for `low`), has no thinking-off level to list
+        # a template whose `none` still thinks (`none_effort`) and renders what a listed tier renders (it has no
+        # switch: `none` asks for `low`) has no thinking-off level to list
         none_same = self.dialect.none_effort and request("none")[1] in levels
         if none_same and default == "none":
             default = levels[request("none")[1]]
@@ -144,7 +142,7 @@ class ServicePrompt:
 
     def thinking_on(self, kwargs: dict, force=None) -> bool:
         """Whether the reply may open a thinking block. A request's thinking off bans it, except on a template with
-        its own `none` level (Inkling 2): there the level turns thinking down and the model still opens a short block,
+        its own `none` level: there the level turns thinking down and the model still opens a short block,
         so banning the block as well changes the reply (a call turn opens as text and ends, #980). When a forced tool
         call is already prefilled onto the prompt with thinking off, the reply starts inside that call, not thinking."""
         if kwargs.get("enable_thinking", True) is not False:
@@ -154,14 +152,14 @@ class ServicePrompt:
         return self.dialect.none_effort
 
     def minimal_off(self, kwargs: dict) -> dict:
-        """`minimal` as thinking off, for a template without that level."""
-        if kwargs.get("reasoning_effort") != "minimal" or self.dialect.minimal_effort:
+        """`minimal` as thinking off."""
+        if kwargs.get("reasoning_effort") != "minimal":
             return kwargs
         return {**{k: v for k, v in kwargs.items() if k != "reasoning_effort"}, "enable_thinking": False}
 
     def thinking_kwargs(self, kwargs: dict) -> dict:
         """The request's template kwargs, with the server's default effort when it names no effort and no thinking
-        switch (a request's budget already named a level); `minimal` is thinking off for a template without that level."""
+        switch (a request's budget already named a level); `minimal` is thinking off."""
         kwargs = self.minimal_off(kwargs)
         if self.reasoning_effort is None or "reasoning_effort" in kwargs or "enable_thinking" in kwargs:
             return kwargs
@@ -181,7 +179,7 @@ class ServicePrompt:
         else:
             ids = self.tok.encode(prompt, parse_special=True, plain=plain, cuts=cuts)
         if force and kwargs.get("enable_thinking", True) is False:
-            ids = ids + self.tok.encode(self.dialect.nothink_lead + force, parse_special=True)
+            ids = ids + self.tok.encode(force, parse_special=True)
         return ids
 
     def _splice_videos(self, prompt: str, plain: list, cuts: list, videos: list[str]) -> tuple[str, list, list]:
@@ -263,7 +261,7 @@ class ServicePrompt:
         """The text path: the engine tokenizes, so the server sends the rendered prompt as it is and settles the
         answer cap with the engine (clip: cut to the room the context leaves)."""
         text, plain, cuts = self.render_text(messages, tools, kwargs)
-        tail = self.dialect.nothink_lead + force if force and kwargs.get("enable_thinking", True) is False else ""
+        tail = force if force and kwargs.get("enable_thinking", True) is False else ""
         ctx = self.engine.max_context
         if ctx <= 0:
             if getattr(self.engine, "starting", False):

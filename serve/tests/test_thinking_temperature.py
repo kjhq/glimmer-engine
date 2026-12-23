@@ -136,19 +136,15 @@ class ThinkingTemperatureKeys(unittest.TestCase):
                 self.assertEqual(request, original)
 
     def test_non_default_dialects_use_their_own_reasoning_close_tag(self):
-        from serve.models.ernie55 import Ernie55
-        from serve.models.gemma4 import Gemma4
-        from serve.models.hy4flash import Hy4Flash
-        from serve.models.inkling2 import Inkling2
-        from serve.models.mistral5 import Mistral5
-        from serve.models.qwen import Qwen
+        from serve.models.museglimmer import MuseGlimmer
+        from serve.models.plain import Plain
 
         template = ChatTemplate.from_file(Path(__file__).resolve().parents[1] / "chat_template.jinja")
-        for dialect in (Gemma4(), Ernie55(), Hy4Flash(), Inkling2(), Mistral5(), Qwen()):
+        for dialect in (MuseGlimmer(), Plain()):
             tag = dialect.reasoning_close.strip()
             with self.subTest(dialect=dialect.name, tag=tag):
                 class DialectTok(ByteTokenizer):
-                    SPECIALS = [tag]
+                    SPECIALS = [tag, *dialect.marked_controls]
 
                 tok = DialectTok()
                 want_id = tok.encode(tag, parse_special=True)[-1]
@@ -158,9 +154,8 @@ class ThinkingTemperatureKeys(unittest.TestCase):
                 self.assertEqual(svc.think_close_id(), want_id)
                 self.assertNotEqual(want_id, ord(">"))
                 self.assertEqual(svc.think_close_seq(), want_seq)
-                if dialect.name != "mistral5":   # Mistral5 starts in content state until [THINK], so phase_sampling omits think_close on pass 0
-                    list(svc.run(tok.encode("prompt"), True, None, 64, {"thinking_temperature": 0.9}, threading.Event()))
-                    self.assertEqual(engine.requests[0][1]["think_close"], want_id)
+                list(svc.run(tok.encode("prompt"), True, None, 64, {"thinking_temperature": 0.9}, threading.Event()))
+                self.assertEqual(engine.requests[0][1]["think_close"], want_id)
 
 
 if __name__ == "__main__":

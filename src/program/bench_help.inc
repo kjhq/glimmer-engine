@@ -55,12 +55,12 @@
     "  --engine BIN       engine binary (default: basalt beside this program, else the build's)\n" \
     "  --set \"F V ...\"    FLAG VALUE pairs that replace or add engine arguments (repeatable)\n" \
     "  --spec N           speculation window for the engine (--spec N, e.g. 7; also --spec after --); without it\n" \
-    "                     the engine default (speculation with the pack drafter, window 8); --spec 0 is a\n" \
+    "                     the engine default (speculation with the pack drafter, window 16); --spec 0 is a\n" \
     "                     plain-decode baseline\n"
 #define BASALT_BENCH_HELP_OUTPUT \
     "  -o md|json         a markdown table (default), or the full detail as JSON on stdout: per-repetition\n" \
     "                     values, tokens, drafted, accepted, ms/window, verify ms by window width, GPU names,\n" \
-    "                     driver, clocks, model, expert tiers, engine arguments, lossy flags\n" \
+    "                     driver, clocks, model, engine arguments, lossy flags\n" \
     "  --power-label W    the power limit to print, instead of the one read from the GPU\n" \
     "  --logs DIR         keep the engine log, the draft log and the quality rows there\n" \
     "  --no-windows       do not ask the engine for the per-window log (no window statistics)\n"

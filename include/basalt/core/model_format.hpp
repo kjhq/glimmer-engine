@@ -1,5 +1,5 @@
 #pragma once
-// The .basalt model file: one file holds everything the engine, the server and the vision sidecar load.
+// The .basalt model file: one file holds everything the engine and the server load.
 //
 // Layout (little-endian):
 //   [0, 64 KiB)          FileHeader, then n_sections SectionEntry records (the table fits in the first 64 KiB)
@@ -39,7 +39,7 @@
 //   hc8                      the 8-bit copies of the hyper-connection matrices (model_file.hpp), required
 //   dspark/gguf              a DSpark drafter GGUF, whole; optional, meta.dspark records it
 //   vision/mmproj            the vision projector GGUF, whole
-//   vision/<name>            anything else the vision sidecar reads
+//   vision/<name>            anything else of the image encoder
 #include <cstdint>
 
 namespace basalt::core {

@@ -867,11 +867,11 @@ class FailedLoad(Base):
     def test_a_failed_start_prints_one_error_line(self):
         """The load prints `<model> did not load: <reason>` and the engine log once; the swap does not print it again."""
         self.assertEqual(self.chat("A")[0], 200)
-        self.engines["B"].restart = mock.Mock(side_effect=EngineStartError("qwen4exp: --kv-pool full needs more", "/x/engine.log"))
+        self.engines["B"].restart = mock.Mock(side_effect=EngineStartError("museglimmer: --kv-pool full needs more", "/x/engine.log"))
         with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             self.assertEqual(self.chat("B")[0], 503)
         lines = [x for x in out.getvalue().splitlines() if x.startswith(("[server] error", "[server] engine log"))]
-        self.assertEqual(lines, ["[server] error: B did not load: qwen4exp: --kv-pool full needs more",
+        self.assertEqual(lines, ["[server] error: B did not load: museglimmer: --kv-pool full needs more",
                                  "[server] engine log: /x/engine.log"])
 
     def test_a_failed_load_fails_its_batch_once_and_the_queue_goes_on(self):

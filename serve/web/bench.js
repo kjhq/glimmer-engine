@@ -11,7 +11,7 @@ const BENCH_PROMPTS = {
   prose: "Write an essay on the Odyssey.",
 };
 const BENCH_PARAMS = { conv: [1200, 0.6], struct: [8192, 0], prose: [1200, 0.6] };
-const BENCH_FILLER_CHARS = 32700;   // ~16.7k Qwen tokens, the size bench.sh reads from /etc/services
+const BENCH_FILLER_CHARS = 32700;   // ~16.7k tokens, the size bench.sh reads from /etc/services
 
 const benchPayload = (id, model) => ({ model, messages: [{ role: "user", content: BENCH_PROMPTS[id] }],
   max_tokens: BENCH_PARAMS[id][0], temperature: BENCH_PARAMS[id][1], chat_template_kwargs: { enable_thinking: false } });

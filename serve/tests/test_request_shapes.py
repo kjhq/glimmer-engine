@@ -6,7 +6,6 @@ import os
 import shutil
 import sys
 import tempfile
-import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -190,22 +189,19 @@ class ClientShapes(unittest.TestCase):
                     self.assertIn("get_weather", self.prompt_text())
 
     def test_vision_temp_image_removed_when_the_pipe_fails(self):
-        # the temporary image goes even when the encoder's pipe raises
-        from serve.engine.vision import Vision
+        # the temporary image goes even when the engine's pipe raises
+        from serve.engine.vision import EngineVision
 
         class Gone:
-            def write(self, _):
-                raise BrokenPipeError("the encoder is gone")
+            def encode_images(self, jobs):
+                raise BrokenPipeError("the engine is gone")
 
-        v = Vision.__new__(Vision)
-        v._init_workdir("basalt-vision")
-        v.lock, v.cache, v.cache_bytes, v.pinned = threading.Lock(), {}, 0, {}
-        v.proc = mock.Mock(stdin=Gone())
-        with self.assertRaisesRegex(ValueError, "the vision encoder stopped"):
+        v = EngineVision({})
+        self.addCleanup(v.close)
+        v.attach(Gone())
+        with self.assertRaises(BrokenPipeError):
             v.encode([b"png"])
-        self.assertTrue(v.stopped)
-        self.assertEqual(list(v.dir.iterdir()), [])
-        v.dir.rmdir()
+        self.assertEqual([p.name for p in v.dir.iterdir()], [])
 
     def test_leading_system_unchanged(self):
         from serve.frontend import anthropic_to_messages, openai_to_messages
@@ -334,14 +330,6 @@ class GpuChoice(unittest.TestCase):
         self.assertEqual(plain.get("CUDA_VISIBLE_DEVICES"), os.environ.get("CUDA_VISIBLE_DEVICES"))
         self.assertEqual(plain.get("CUDA_DEVICE_ORDER"), os.environ.get("CUDA_DEVICE_ORDER"))
 
-    def test_vision_sidecar_args(self):
-        from serve.engine.vision import Vision
-        for gpu, want in ((True, ["--gpu"]), (False, [])):
-            with mock.patch.object(Vision, "_start"):
-                v = Vision({"vision_bin": "x", "model": "t", "gpu": gpu})
-            self.assertEqual(v.spawn[0], ["x", "--model", "t"] + want)
-            shutil.rmtree(v.dir, ignore_errors=True)
-
     def test_engine_vision_sends_one_enc_for_the_uncached_images(self):
         from serve.engine.vision import EngineVision
         sent = []
@@ -394,22 +382,8 @@ class GpuChoice(unittest.TestCase):
     def test_vision_startup_item(self):
         from serve.engine.vision import vision_item
         self.assertIsNone(vision_item(None, {}))
-        self.assertEqual(vision_item({"gpu": False, "mode": "cpu"}, {}), "vision=cpu")
-        self.assertEqual(vision_item({"gpu": True, "mode": "1"}, {"gpu": "0,1"}), "vision=gpu1")
-        self.assertEqual(vision_item({"gpu": True, "mode": "dynamic"}, {"gpu": "0,1"}), "vision=gpu0")
-
-    def test_vision_device(self):
-        from serve.engine.vision import child_env, vision_card, vision_env
-        env = child_env({"gpu": "0,1"})
-        pinned = vision_env(env, "2")                       # the sidecar's own card, in gpu's numbering
-        self.assertEqual(pinned["CUDA_VISIBLE_DEVICES"], "2")
-        self.assertEqual(pinned["CUDA_DEVICE_ORDER"], "PCI_BUS_ID")
-        self.assertEqual(vision_env(env, 2)["CUDA_VISIBLE_DEVICES"], "2")   # a number as well as a string
-        self.assertEqual(env["CUDA_VISIBLE_DEVICES"], "0,1")                # the engine's environment untouched
-        self.assertIs(vision_env(env, "cpu"), env)                          # the other modes inherit it
-        self.assertIs(vision_env(env, "dynamic"), env)
-        self.assertIsNone(vision_card("off"))
-        self.assertEqual(vision_card("3"), 3)
+        self.assertEqual(vision_item({"mode": "dynamic"}, {}), "vision=gpu0")
+        self.assertEqual(vision_item({"mode": "dynamic"}, {"gpu": "1,0"}), "vision=gpu1")
 
     def test_inherited_flag_probe_stops_before_gpu_planning(self):
         from serve.engine.vision import flag_refused
@@ -418,11 +392,11 @@ class GpuChoice(unittest.TestCase):
         supported = mock.Mock(returncode=0, stderr="usage: basalt\n")
         refused = mock.Mock(returncode=2, stderr="basalt: error: unknown argument: --kv-resident\n")
         with mock.patch("subprocess.run", side_effect=[supported, refused]) as run:
-            self.assertFalse(flag_refused("/x/basalt", "/qwen.basalt", group))
-            self.assertTrue(flag_refused("/x/basalt", "/gemma.basalt", group))
+            self.assertFalse(flag_refused("/x/basalt", "/a.basalt", group))
+            self.assertTrue(flag_refused("/x/basalt", "/b.basalt", group))
         self.assertEqual([call.args[0] for call in run.call_args_list], [
-            ["/x/basalt", "--model", "/qwen.basalt", "--gpu-plan", *group, "--help"],
-            ["/x/basalt", "--model", "/gemma.basalt", "--gpu-plan", *group, "--help"],
+            ["/x/basalt", "--model", "/a.basalt", "--gpu-plan", *group, "--help"],
+            ["/x/basalt", "--model", "/b.basalt", "--gpu-plan", *group, "--help"],
         ])
 
     def test_model_plan(self):
@@ -475,9 +449,8 @@ class GpuChoice(unittest.TestCase):
 
     def test_vision_modes(self):
         from serve.engine.vision import vision_mode
-        for given, want in ((None, "off"), ("off", "off"), ("dynamic", "dynamic"), ("cpu", "cpu"),
-                            ("2", "2"), (1, "1"), ("01", "1")):
+        for given, want in ((None, "off"), ("off", "off"), ("dynamic", "dynamic"), (" Dynamic ", "dynamic")):
             self.assertEqual(vision_mode(given), want)
-        for bad in (True, False, "true", "false", "gpu", "on", "peer", "-1", "1.5", "٢", "²"):
-            with self.assertRaisesRegex(ValueError, "vision: use one of off, dynamic, cpu or a GPU number"):
+        for bad in (True, False, "true", "false", "gpu", "on", "cpu", "1", 1, "-1"):
+            with self.assertRaisesRegex(ValueError, "vision: use off or dynamic"):
                 vision_mode(bad)

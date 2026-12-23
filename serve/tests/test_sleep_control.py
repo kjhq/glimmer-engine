@@ -147,7 +147,7 @@ class SleepControl(unittest.TestCase):
         self.assertIsNone(self.router.external_sleep)
         self.assertFalse(self.svc.external_sleep)
 
-    def test_sidecar_is_released_and_failure_stays_latched(self):
+    def test_the_encoder_is_released_and_failure_stays_latched(self):
         self.svc.vision = mock.Mock()
         self.svc.vision.unload.side_effect = EngineDied("encoder would not stop")
         self.assertEqual(self.post("/sleep")[0], 503)

@@ -1,5 +1,5 @@
-"""The Qwen dialect, every Qwen model's (the MoE Flash-Next and the dense hybrids): the model's Jinja chat template and
-`<tool_call><function=...>` calls."""
+"""The plain chat dialect: a ChatML Jinja template and `<tool_call><function=...>` calls. The server uses it with the
+mock engine, which has no model file, and the tests that hold for every dialect run on it."""
 from __future__ import annotations
 
 from serve import frontend
@@ -9,7 +9,7 @@ from serve.util.text import IM_END
 
 class _Renderer(frontend.ChatTemplate):
     def render(self, messages, tools=None, add_generation_prompt=True, **kwargs):
-        # The Qwen Jinja template serializes OpenAI tool objects; the frontend supplies bare functions.
+        # The template serializes OpenAI tool objects; the frontend supplies bare functions.
         if tools:
             tools = [
                 tool if tool.get("type") == "function" and isinstance(tool.get("function"), dict)
@@ -19,8 +19,8 @@ class _Renderer(frontend.ChatTemplate):
         return super().render(messages, tools=tools, add_generation_prompt=add_generation_prompt, **kwargs)
 
 
-class Qwen(Dialect):
-    name = "qwen"
+class Plain(Dialect):
+    name = "plain"
     stop_texts = (IM_END, "<|endoftext|>")
     reasoning_close = "\n</think>\n\n"
     reasoning_wrap_up = "\n\nI have thought about this long enough; time to give my answer.\n</think>\n\n"
@@ -43,7 +43,7 @@ class Qwen(Dialect):
         return frontend.literal_tags(controls)
 
     def video_text(self, times, rows):
-        # Qwen3-VL's processor at the model's release replaces the whole marker: per group "<t seconds>", then the
+        # the whole marker is replaced: per group "<t seconds>", then the
         # group's pads between its own start and end
         return "".join(f"<{t:.1f} seconds><|vision_start|>{self.video_pad * rows}<|vision_end|>" for t in times)
 

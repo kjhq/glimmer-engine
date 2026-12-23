@@ -590,7 +590,7 @@ class Changes(unittest.TestCase):
     def test_what_only_a_person_changes_is_refused_from_everywhere(self):
         self.start(api_key="k")
         lan = {"Authorization": "Bearer k", "peer": "192.168.1.20", "Host": "box.lan", "Origin": "http://box.lan"}
-        for target, changes in (("a", {"vision-exe": "/bin/sh"}), ("server", {"host": "0.0.0.0"}), ("server", {"api-key": "sk-123"}),
+        for target, changes in (("a", {"trace-dir": "/x"}), ("server", {"host": "0.0.0.0"}), ("server", {"api-key": "sk-123"}),
                                 ("server", {"cors-origin": ["*"]}), ("engine", {"trace-dir": "/x"})):
             for who in ({"Authorization": "Bearer k"}, lan):
                 for path, extra in (("/api/salty/propose", {}), ("/api/salty/save", {"revision": self.revision()})):

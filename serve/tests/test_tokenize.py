@@ -6,13 +6,13 @@ import json
 import unittest
 
 from serve.handler import serve
-from serve.tests.test_reasoning_effort import qwen_service
+from serve.tests.test_reasoning_effort import plain_service
 
 
 class Tokenize(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.svc = qwen_service()
+        cls.svc = plain_service()
         cls.httpd = serve(cls.svc, port=0)
 
     @classmethod
