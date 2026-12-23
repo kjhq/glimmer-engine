@@ -255,6 +255,7 @@ public:
     void relax_note_forced(int) {}
     int accept_drafts(int T);
     int tree_acc_ = -1;
+    bool copying_ = false;   // the last window was a full lookup and every token held
     bool grammar_mutated_ = false;
     bool resample_row(int row, int64_t, const uint32_t* allow_mask, size_t, const float* bias, int32_t& tok, std::string& e);
     bool copy_logits(int row, float* out) { return rt_.session().copy_logits(row, out).ok(); }

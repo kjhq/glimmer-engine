@@ -11,6 +11,7 @@ void SessionRequest::decode_state_begin() {
     n_draft_ = 0;
     hybrid_drafts_ = false;
     drafter_before_ = drafter_after_ = false;
+    copying_ = false;
     // the first window takes a draft for each row after its first (fill_drafts), also for the prompt rows of a tail it reads
     drafts_.assign((size_t) std::max<int64_t>(max_window(), n - fold_p0), 0);
     conf_.assign((size_t) max_window(), 0.0f);
@@ -51,10 +52,11 @@ void SessionRequest::lookup_window(int& T, bool& from_sfx, int& sfx_match) {
     if (!rt_.sfx || first_window || (ppl != nullptr && req_ppl_force == 0)) return;
     const int64_t room = most_rows();
     const int neural = (int) std::min<int64_t>(max_window(), room);
+    const bool constrained = ppl != nullptr || (gguard && gguard->on());
     const int most = basalt::spec::SuffixDrafter::lookup_rows(neural, max_lookup_window(),
-        std::min<int64_t>(room, max_new - produced_n), req_sp.greedy, ppl != nullptr || (gguard && gguard->on()));
+        std::min<int64_t>(room, max_new - produced_n), req_sp.greedy, constrained, copying_ && ppl == nullptr);
     if (most < 2) return;
-    if (most > neural) {
+    if (most > neural && req_sp.greedy && !constrained) {
         const int series = runtime_.series_window(*rt_.sfx, (size_t) produced_n, most, sbuf_.data(), drafts_.data(), n_draft_);
         if (series > 0) {
             T = series + 1;
@@ -160,7 +162,8 @@ bool SessionRequest::resample_row(int row, int64_t, const uint32_t* allow_mask, 
     return r.ok();
 }
 
-bool SessionRequest::after_accept(int, int&, int, bool, bool, bool, bool, bool& hold) {
+bool SessionRequest::after_accept(int T, int& a, int, bool from_sfx, bool, bool, bool, bool& hold) {
+    copying_ = from_sfx && T >= max_window() && a + 1 >= T;
     hold = false;
     return true;
 }

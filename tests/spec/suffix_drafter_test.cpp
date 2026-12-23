@@ -531,6 +531,10 @@ void unit_tests() {
         check(S::lookup_rows(4, 16, 9, true, false) == 9, "a copied tail respects the remaining output budget");
         check(S::lookup_rows(4, 16, 4, true, false) == 4, "a KV boundary keeps the normal width");
         check(S::lookup_rows(4, 16, 16, true, true) == 4, "constrained requests keep the normal width");
+        check(S::lookup_rows(16, 64, 100, false, false, true) == 32, "a sampled copy in progress gets twice the width");
+        check(S::lookup_rows(16, 64, 100, true, true, true) == 32, "so does a constrained one");
+        check(S::lookup_rows(16, 16, 100, false, false, true) == 16, "but never past the verifier");
+        check(S::lookup_rows(16, 64, 20, false, false, true) == 20, "nor past the output budget");
         check(S::lookup_rows(1, 1, 100, true, false) == 1, "disabled drafting stays disabled");
         SuffixDrafter d;   // the default cap: every model without a per-token side table runs this
         check(d.replaces_launch(16, 7, 8, true, false), "a window of 8 with 7 proposals skips the launch");
