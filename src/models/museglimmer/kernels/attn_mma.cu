@@ -608,6 +608,7 @@ void check_shape(const LayerShape& sh) {
 void attn_chunks(const Attn& d, int rows, cudaStream_t st) {
     check_shape(d.sh);
     if (rows > kBatchRows) throw std::invalid_argument("museglimmer attention: rows exceed kBatchRows");
+    if (d.kv_type == KvType::I8) return attn_chunks_i8(d, rows, st);
     MmaArgs a;
     a.q = d.q, a.pos = d.pos, a.sh = d.sh, a.kv = d.kv, a.kv_type = d.kv_type, a.tree = d.tree;
     a.out = d.scratch;
