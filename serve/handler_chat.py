@@ -31,9 +31,10 @@ class ChatRoutes:
     """The Handler methods behind /v1/chat/completions, /v1/responses and /v1/messages."""
 
     def _openai(self, req):
-        messages, tools, kw = self.svc.dialect.openai_to_messages(req)
+        messages, given, kw = self.svc.dialect.openai_to_messages(req)
         session = self._session_id(req)
-        tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # a bad choice is a 400 before streaming
+        tools, force = forced_call(req.get("tool_choice"), given, self.svc.dialect.forced_opening)   # a bad choice is a 400 before streaming
+        listed = self.svc.listed_tools(req, given, tools)
         check_format(req.get("response_format"))
         kw.update(self.svc.dialect.format_kwargs(req.get("response_format")))
         self.svc.require_grammar(req.get("response_format"))
@@ -45,7 +46,7 @@ class ChatRoutes:
         max_new = _checked_max_tokens(req, "max_completion_tokens", "max_tokens")   # 0/-1: the rest of the context
         req[GRAMMAR_KEY] = self._explicit_grammar(req, self.svc.grammar_for(
             tools, req.get("tool_choice"), req.get("tools"), req.get("response_format"),
-            req.get("parallel_tool_calls") is not False), tools)
+            req.get("parallel_tool_calls") is not False, listed), tools)
         self.svc.reasoning_budget(req)                         # a bad value is a 400 before streaming
         stop_strings(req)                                 # likewise a bad stop
         self._open_live("chatcmpl-" + uuid.uuid4().hex[:24], req, session)
@@ -54,7 +55,7 @@ class ChatRoutes:
         self.svc.load()
         req[BIAS_KEY] = checked_bias(req, self.svc.engine)     # a bad logit_bias is a 400 before streaming
         kw, commit_date = self._session_date_kw(kw, req, session)
-        ids, thinking, max_new = self.svc.prepare(messages, tools, kw, max_new, force=force,
+        ids, thinking, max_new = self.svc.prepare(messages, listed, kw, max_new, force=force,
                                              image_access=self._image_access())
         _debug_req("openai", req, messages, tools, max_new, thinking, len(ids))
         cancel = self._client_cancel()
@@ -201,9 +202,11 @@ class ChatRoutes:
         tools, names, skipped = responses_api.request_tools(req)
         tools, choice = responses_api.allowed_tool_choice(req.get("tool_choice"), tools, names)
         try:
-            tools, force = forced_call(choice, tools, self.svc.dialect.forced_opening)
+            given = tools
+            tools, force = forced_call(choice, given, self.svc.dialect.forced_opening)
         except ValueError as e:
             raise ResponsesError(str(e), "tool_choice") from None
+        listed = self.svc.listed_tools(req, given, tools)
         kw = responses_api.template_kwargs(req)
         try:
             check_format(responses_api.text_format(req))
@@ -217,7 +220,7 @@ class ChatRoutes:
         try:
             req[GRAMMAR_KEY] = self._explicit_grammar(req, self.svc.grammar_for(
                 tools, choice, req.get("tools"), responses_api.text_format(req),
-                req.get("parallel_tool_calls") is not False), tools)
+                req.get("parallel_tool_calls") is not False, listed), tools)
         except ValueError as e:
             raise ResponsesError(str(e), "grammar") from None
         noted = self.svc.__dict__.setdefault("hosted_tools_noted", set())   # once per tool (bounded)
@@ -252,7 +255,7 @@ class ChatRoutes:
         self.svc.load()
         kw, commit = self._session_date_kw(kw, req, session)
         try:
-            ids, thinking, max_new = self.svc.prepare(messages, tools, kw, req.get("max_output_tokens") or 0, force=force,
+            ids, thinking, max_new = self.svc.prepare(messages, listed, kw, req.get("max_output_tokens") or 0, force=force,
                                                  image_access=self._image_access())
         except ResponsesError:
             raise
@@ -266,9 +269,10 @@ class ChatRoutes:
         return ids, thinking, tools, max_new, asm, req, force, session, commit
 
     def _anthropic(self, req):
-        messages, tools, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked, self.svc.dialect.late_system)
+        messages, given, kw = anthropic_to_messages(req, self.svc.anthropic_think_unasked, self.svc.dialect.late_system)
         session = self._session_id(req)
-        tools, force = forced_call(req.get("tool_choice"), tools, self.svc.dialect.forced_opening)   # "any" / {"type": "tool", "name": N}
+        tools, force = forced_call(req.get("tool_choice"), given, self.svc.dialect.forced_opening)   # "any" / {"type": "tool", "name": N}
+        listed = self.svc.listed_tools(req, given, tools)
         max_new = _checked_max_tokens(req, "max_tokens")           # 0/-1: the rest of the context
         response_format = anthropic_format(req)            # structured outputs
         kw.update(self.svc.dialect.format_kwargs(response_format))
@@ -279,7 +283,7 @@ class ChatRoutes:
         choice = req.get("tool_choice")
         parallel = not (isinstance(choice, dict) and choice.get("disable_parallel_tool_use") is True)
         req[GRAMMAR_KEY] = self._explicit_grammar(req, self.svc.grammar_for(
-            tools, choice, req.get("tools"), response_format, parallel), tools)
+            tools, choice, req.get("tools"), response_format, parallel, listed), tools)
         self.svc.reasoning_budget(req)                         # a bad value is a 400 before streaming
         checked_sampling(req)                             # likewise a sampling value out of range
         self.svc.require_more_samplers(req)              # likewise a sampler the server was not started for
@@ -289,7 +293,7 @@ class ChatRoutes:
         self._take_turn(bool(req.get("stream")), messages=messages, forced=bool(force))
         self.svc.load()
         kw, commit_date = self._session_date_kw(kw, req, session)
-        ids, thinking, max_new = self.svc.prepare(messages, tools, kw, max_new, force=force,
+        ids, thinking, max_new = self.svc.prepare(messages, listed, kw, max_new, force=force,
                                              image_access=self._image_access())
         _debug_req("anthropic", req, messages, tools, max_new, thinking, len(ids))
         cancel = self._client_cancel()

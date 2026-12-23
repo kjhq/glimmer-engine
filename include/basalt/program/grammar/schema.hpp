@@ -45,7 +45,7 @@ struct RequestGrammar {
     Triggers triggers;                        ///< empty: enforce from the first answer token
     std::vector<std::string> call_names;      ///< the tools the reply may call, when the request lists them
     bool must_call = false;                   ///< tool_choice "required": a block that opens must be a call
-    bool calls = true;                        ///< {"kind":"text"} without "calls": false: every block of the reply is text
+    bool calls = true;                        ///< "calls": false: the reply calls no tool, though its prompt may list some
     bool think = true;                        ///< "think": false, the request's thinking is off
 };
 
@@ -54,8 +54,9 @@ struct RequestGrammar {
 ///   {"kind":"json_schema","schema":{...}}                                          from the first answer token
 ///   {"kind":"json_object"}                                                         any JSON object
 ///   {"kind":"gbnf","bnf":"<grammar text>"}                                         as written, from the first answer token
-///   {"kind":"text","calls":bool}   no grammar; "calls": false makes every block of a reply of blocks a text block
-/// Any of them may say "think": false (the request's thinking is off).
+///   {"kind":"text","calls":bool}   no grammar; "calls": false makes every block of a reply of blocks a text block, and
+///                                  every message of a form with ToolForm::text_to one to them
+/// Any of them may say "think": false (the request's thinking is off), and json_schema and json_object "calls": false.
 /// A json_schema or json_object request may carry "tools" too: from the first answer token, either tool calls or the
 /// JSON value. tool_choice "none" gives a null grammar; a named choice keeps only that tool. A null grammar with empty `err` is
 /// not an error; an unusable request sets `err`.

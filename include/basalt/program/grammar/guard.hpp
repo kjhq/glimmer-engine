@@ -120,7 +120,7 @@ private:
         bool after_header = false;        // the last token opened a block
         bool header_starts_call = false;  // a grammar of blocks also allows tool calls opening with block_header
         Phase phase = Phase::answer;
-        // hold_calls_, before a call: the text since the last framing token (the end of a long one), and whether it is a
+        // hold_calls_ and no_calls_, before a call: the text since the last framing token (the end of a long one), and whether it is a
         // message's whole body so far, still blank or a part of ToolForm::call_start
         std::string said;
         bool opens = false;
@@ -132,6 +132,9 @@ private:
     // 1: fed, 0: not allowed
     bool feed(int32_t token) { return feed_state(state_, token); }
     bool feed_state(State& s, int32_t token) const;
+    bool feed_grammar(State& s, int32_t token) const;
+    // no_calls_: whether the token would address a message to a tool. A header names one of ToolForm::text_to and nothing else.
+    bool addresses_tool(const State& s, int32_t token) const;
     // A form with call_start: what a token does before the grammar's own trigger sees it, and the text it leaves behind.
     Hold hold_call(State& s, int32_t token, const std::string& b) const;
     void note_said(State& s, int32_t token, const std::string& b) const;
@@ -155,9 +158,10 @@ private:
     std::vector<std::string> call_names_;   // the tools a reply may call, when known
     std::vector<uint8_t> first_mask_;       // the tokens that start one of their names
     bool must_call_ = false;                // every block that opens is a call
-    int32_t header_open_ = -1;              // hold_calls_: the control token a header follows (the last one of call_join)
-    std::string role_;                      // hold_calls_: what a header may start with before its recipient (<start>role to=)
+    int32_t header_open_ = -1;              // hold_calls_, no_calls_: the control token a header follows (the last one of call_join)
+    std::string role_;                      // hold_calls_, no_calls_: what a header may start with before its recipient (<start>role to=)
     bool hold_calls_ = false;               // the form has a call_start: a call is held from its message's start
+    bool no_calls_ = false;                 // the reply may not call ("calls": false) and the form says who a message is for
     bool text_only_ = false;     // no grammar and no calls: every block of a reply of blocks is a text block
     bool allow_think_ = true;    // a reply of blocks may think
     int64_t windows_ = 0, misses_ = 0, fallbacks_ = 0, drafts_pruned_ = 0, drafts_proposed_ = 0, ns_ = 0;

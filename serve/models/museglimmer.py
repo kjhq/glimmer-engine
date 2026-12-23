@@ -543,6 +543,7 @@ class MuseGlimmer(Dialect):
     reasoning_close = EOM + START + ROLE
     reasoning_wrap_up = "\n\nI have thought about this long enough; time to give my answer." + EOM + START + ROLE
     closes_message_for_call = True      # a call is a message of its own: the open one (commentary) ends first
+    none_keeps_tools = True             # a call is addressed to its tool: the grammar holds each header to self or user
     marked_controls = FRAMING
     late_system = True                  # the template writes a system turn wherever the conversation holds one
     answer_lead = ""

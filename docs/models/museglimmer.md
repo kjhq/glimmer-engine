@@ -169,7 +169,9 @@ request's tools, read as the parser reads it, or from a message that opens with 
 text there and starts none. So a tag cannot break off into `<|message|>` or
 lose its colon, a value's closing tag included, a framing token cannot stand in a parameter's value, and a message to a tool cannot end
 without its call. With tools offered every message names its recipient, as in training: the model may leave it out, and then tends to
-make up a tool's result in place of the call. The schema of a `json_schema` response format is stated in the system message, as the template
+make up a tool's result in place of the call. Under `tool_choice: "none"` the tools stay in the prompt, so the conversation's cached
+prefix holds, and the grammar lets a header name `self` or `user` alone; with `--no-grammar`, or a `grammar` in the
+request, they leave the prompt instead. The schema of a `json_schema` response format is stated in the system message, as the template
 writes it. Reasoning effort `low`, `medium`, `high` and `xhigh` (8, 32, 256 and 512 in the template); `max`
 is `xhigh`, `none` and `minimal` are `low`, and a number picks the nearest.
 

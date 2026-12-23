@@ -274,6 +274,52 @@ void guard_calls_cases() {
         set_reply_form(saved_reply);
     }
 
+    // "calls": false (tool_choice "none" with the tools still in the prompt): a header names self or user, with a JSON answer too
+    {
+        ReplyForm reply = reply_form();
+        const ReplyForm saved_reply = reply;
+        reply.answer_header = " to=user<|message|>";
+        set_reply_form(reply);
+        for (const std::string& spec : {std::string(R"({"kind":"text","calls":false})"), std::string(R"({"kind":"text","calls":false,"think":false})"),
+                                        std::string(R"({"kind":"json_schema","schema":{"const":7},"calls":false})")}) {
+            const bool json = spec.find("json") != std::string::npos;
+            const Text answer = json ? Text{"7"} : Text{"plan"};
+            const auto none = [&](const Text& t) {
+                Guard g(pv);
+                CHECK(g.begin(spec, prompt, 2, err) && g.on());
+                const auto v = ids(t);
+                return g.scan(v.data(), (int) v.size(), 0);
+            };
+            CHECK(none(cat({kUser, answer, kEnd})) == -1);
+            CHECK(none(cat({kSelf, {"plan"}, kOpen, kNext, kUser, answer, kEnd})) == -1);
+            CHECK(none(cat({kSelf, {"plan"}, kUser, answer, kEnd})) == -1);   // a bare header
+            CHECK(none(cat({kSelf, {"plan", " to=", "fact", "plan"}, kNext, kUser, answer, kEnd})) == -1);   // the words are free in a text
+            for (const char* t : {"fact", "ping", "q", " ", "<|message|>", "<|eot|>", "<|eom|>", "<|start|>"}) {
+                CHECK(none({" to=", t}) == 1);
+                CHECK(none(cat({kSelf, {"plan"}, kNext, {" to=", t}})) == 8);
+            }
+            for (const char* t : {"fact", "plan", "to=", " constrain=", "<|message|>", "<|eot|>"}) CHECK(none({t}) == 0);
+            CHECK(none({" to=", "user", " "}) == 2 && none({" to=", "user", "<|eot|>"}) == 2);
+            CHECK(none(cat({kSelf, {"plan", " to=", "fact"}, kMsg})) == 6);   // a bare header to a tool
+            CHECK(none(cat({kSelf, {"plan"}, {"<|eom|>", "<|start|>", "q"}})) == 6);
+
+            Guard g(pv);
+            CHECK(g.begin(spec, prompt, 2, err));
+            const auto v = ids(kFact);
+            CHECK(g.scan(v.data(), 3, 0) == 1);
+            Draws d{{id("self")}, {}, {}};
+            int32_t tok = -1;
+            CHECK(g.redraw({}, d.draw(), d.read(), tok) == Redraw::drawn && tok == id("self"));
+            for (size_t i = 0; i < kPieces.size(); ++i) CHECK(d.allows((int32_t) i) == (kPieces[i] == "self" || kPieces[i] == "user"));
+            const auto rest = ids({"<|message|>", "plan", " to=", "fact", "<|message|>"});
+            CHECK(g.scan(rest.data(), 5, 0) == 4);
+            Draws e{{id("plan")}, {}, {}};
+            CHECK(g.redraw({}, e.draw(), e.read(), tok) == Redraw::drawn && tok == id("plan"));
+            CHECK(!e.allows(id("<|message|>")) && e.allows(id("<|eom|>")) && e.allows(id("fact")));
+        }
+        set_reply_form(saved_reply);
+    }
+
     form.call_start.clear();   // a form without it: held from the whole trigger on
     set_tool_form(form);
     CHECK(refused(cat({kMsg, {"<", "atem"}, kMsg, call, kEnd})) == -1);

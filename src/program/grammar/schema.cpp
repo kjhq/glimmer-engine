@@ -57,11 +57,9 @@ RequestGrammar grammar_from_request(const std::string& grammar_json, std::string
         return out;
     }
     if (const JsonValue* think = req.get("think"); think && think->is(Type::Bool)) out.think = think->b;
+    if (const JsonValue* calls = req.get("calls"); calls && calls->is(Type::Bool)) out.calls = calls->b;
     std::string gbnf;
-    if (kind->s == "text") {   // no grammar
-        if (const JsonValue* calls = req.get("calls"); calls && calls->is(Type::Bool)) out.calls = calls->b;
-        return out;
-    }
+    if (kind->s == "text") return out;   // no grammar
     if (kind->s == "json_object" || kind->s == "json_schema") {
         std::string schema = R"({"type":"object"})";
         if (kind->s == "json_schema") {
