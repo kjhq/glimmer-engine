@@ -19,6 +19,7 @@
 #include "basalt/kernels/logprobs.hpp"
 #include "basalt/kernels/window_gemm.hpp"
 #include "basalt/spec/dflash2_block.hpp"
+#include "models/museglimmer/drawn_tree.hpp"
 #include "models/museglimmer/model.hpp"
 
 #include <cuda_runtime.h>
@@ -99,6 +100,12 @@ struct DraftState {
     float* tree_scale = nullptr;     ///< device [2][kTreeNodes]: candidate_tree's unary and coupling scales by depth
     bool tree_ready = false;         ///< tree_h holds the last draft_begin's tree
     int tree_offered = 0;            ///< the nodes after the root that draft_end offered
+    /// Drawn leaves (drawn_tree.hpp), for a request that lets its drafts be drawn: the block's candidates and pair scores
+    /// come to the host, draft_end grows the tree there, and the window's sampler reads the leaves' proposals.
+    bool tree_drawn = false;         ///< the last draft_begin's block came to the host
+    int64_t tree_pos = 0;            ///< its anchor's position
+    float *lp_h = nullptr, *pairs_h = nullptr;            ///< pinned: [B - 1][kLogprobStride], [B - 1][top][top]
+    DrawnRows *drawn = nullptr, *drawn_h = nullptr;       ///< device, and its pinned copy
 };
 
 

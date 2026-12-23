@@ -66,6 +66,7 @@ void lay_own(int32_t*& pick, float*& lp, DraftState* ds, const Geometry& g, int 
     ds->conf = (float*) a(kRows * 4);
     ds->tree = (bk::DraftTree*) a(sizeof(bk::DraftTree));
     ds->tree_scale = (float*) a(2 * kTreeNodes * 4);
+    ds->drawn = (DrawnRows*) a(sizeof(DrawnRows));
 }
 
 }  // namespace
@@ -200,7 +201,9 @@ bool Session::init(std::string& err) {
         pool_draft_rings(g_, m_.verify_rows(), fixed, ds_->dk, ds_->dv);
         for (auto [p, n] : {std::pair<void**, size_t>{(void**) &ds_->ids_h, kRows * 4}, {(void**) &ds_->conf_h, kRows * 4},
                             {(void**) &ds_->tok_h, kRows * 4}, {(void**) &ds_->pos_h, kRows * 12}, {(void**) &ds_->cpos_h, kBatchRows * 12},
-                            {(void**) &ds_->tree_h, sizeof(bk::DraftTree)}}) {
+                            {(void**) &ds_->tree_h, sizeof(bk::DraftTree)}, {(void**) &ds_->drawn_h, sizeof(DrawnRows)},
+                            {(void**) &ds_->lp_h, (size_t) kRows * bk::kLogprobStride * 4},
+                            {(void**) &ds_->pairs_h, (size_t) kRows * g_.draft.top_k * g_.draft.top_k * 4}}) {
             if (ok && cudaMallocHost(p, n) != cudaSuccess) ok = false;
             else if (ok) pinned_.push_back(*p);
         }
