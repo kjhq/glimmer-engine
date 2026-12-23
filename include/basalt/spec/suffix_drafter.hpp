@@ -48,8 +48,9 @@ public:
     int fill_tokens(int window) const { return window - 1 < fill_cap_ ? window - 1 : fill_cap_; }
 
     /// Whether a lookup proposal may replace this round's drafter launch: a long match behind the tail, proposals that
-    /// fill the window (fill_tokens), and a policy that trusts the lookup. A request whose grammar is on never skips:
-    /// the grammar may prune every lookup proposal, and the launch is what leaves the neural drafts behind them.
+    /// fill the window (fill_tokens), and a policy that trusts the lookup. `grammar`: the request's grammar
+    /// may prune the proposals, and the launch is what leaves the neural drafts behind them. The callers pass false and ask
+    /// the grammar itself last (it keeps every proposal or the launch runs), as that walk costs more than these tests.
     bool replaces_launch(int match, int proposals, int window, bool policy_trusts, bool grammar) const {
         return window >= 2 && !grammar && policy_trusts && match >= 2 * LONG_ORDER && proposals >= fill_tokens(window);
     }

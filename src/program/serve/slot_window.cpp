@@ -58,7 +58,8 @@ void Runtime::slot_window_begin(int b, SlotWin& w, int limit) {
         const int64_t available = std::min<int64_t>(room, sl.max_new - sl.produced);
         const bool greedy = sp.greedy || sp.temperature <= 0.0f;
         const bool constrained = sl.guard && sl.guard->on();
-        const int lookup = basalt::spec::SuffixDrafter::lookup_rows(most, s.max_lookup_window(), available, greedy, constrained);
+        const int lookup = basalt::spec::SuffixDrafter::lookup_rows(most, s.max_lookup_window(), available, greedy, constrained,
+                                                                          lone_round && sl.copying);
         const int extra = lone_round && greedy && !constrained
             ? s.solo_series_rows({sl.windows, sl.solo_windows, sl.drafts_offered, sl.drafts_accepted}) : 0;
         const int rows = extra > lookup && extra <= available ? extra : lookup;
@@ -281,6 +282,7 @@ bool Runtime::slot_window_accept(int b, SlotWin& w) {
     ++sl.windows;
     // A short tail after a shared round cannot amortize a new solo graph.
     sl.solo_windows = lone_round ? sl.solo_windows + 1 : 0;
+    sl.copying = w.from_sfx && T >= s.max_window() && emit_a + 1 >= T;
     std::string line = emit_a >= 0 ? ("BT " + std::to_string(b)) : std::string();
     const char* fin = nullptr;
     const int64_t sent0 = sl.produced;
@@ -324,10 +326,14 @@ bool Runtime::slot_window_accept(int b, SlotWin& w) {
     if (w.want > 0 && sl.sfx && lone_round) {
         const int k = sl.sfx->propose(s.max_window() - 1, sl.sbuf.data());
         const int m = sl.sfx->last_match();
-        // a request whose grammar is on never skips: refine_drafts may prune every lookup proposal, and the launch is
-        // what leaves the neural drafts behind them
+        // a request whose grammar is on skips only if the grammar, fed up to the new tail, takes every proposal: a pruned
+        // proposal needs the neural drafts the launch leaves behind it
         const bool grammar_window = sl.guard != nullptr && sl.guard->on();
-        if (sl.sfx->replaces_launch(m, k, s.max_window(), bpolicy->lookup_rate(m) >= 0.90, grammar_window)) {
+        const auto grammar_keeps = [&] {
+            std::vector<int32_t> t(sl.sbuf.begin(), sl.sbuf.begin() + k);
+            return sl.guard->refine_drafts(t.data(), k, k, false, false, false).kept == k;
+        };
+        if (sl.sfx->replaces_launch(m, k, s.max_window(), bpolicy->lookup_rate(m) >= 0.90, false) && (!grammar_window || grammar_keeps())) {
             w.want = 0;
             w.sfx_skip = m;
             w.sfx_skip_k = k;

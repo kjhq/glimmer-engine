@@ -40,7 +40,7 @@ inline int64_t chunk_bound(int64_t n) {
     const int64_t b = n <= 16 * kMinChunk ? (n + kMinChunk - 1) / kMinChunk + 1 : std::max<int64_t>(17, (n + kTileKeys - 1) / kTileKeys + 1);
     return b < kMaxChunks ? b : kMaxChunks;
 }
-__device__ __forceinline__ Split split_of(int pos, int window) {
+__host__ __device__ __forceinline__ Split split_of(int pos, int window) {
     Split s;
     s.lo = window > 0 && pos - window + 1 > 0 ? pos - window + 1 : 0;
     s.n = pos - s.lo + 1;

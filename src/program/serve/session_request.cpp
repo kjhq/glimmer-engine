@@ -93,6 +93,11 @@ int SessionRequest::grammar_extend_limit(int n_in, bool from_sfx, int sfx_match)
     return lim;
 }
 
+bool SessionRequest::grammar_keeps(const int32_t* proposals, int n) const {
+    std::vector<int32_t> t(proposals, proposals + n);
+    return gguard->refine_drafts(t.data(), n, n, false, false, false).kept == n;
+}
+
 void SessionRequest::note_grammar_draft(bool pruned, bool added) {
     if (added) own_drafts_ = false;
     if (pruned || added) grammar_mutated_ = true;

@@ -4,6 +4,7 @@
 #include "basalt/kernels/bf16_bits.hpp"
 #include "basalt/kernels/window_gemm.hpp"
 #include "basalt/models/museglimmer/kernels.hpp"
+#include "models/museglimmer/kernels/attn_split.cuh"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
@@ -73,8 +74,8 @@ __global__ void ref_ffn_end(mg::FfnEnd f, int width) {
         if (f.xn) f.xn[(size_t) r * width + i] = v;
     }
 }
-// the merge as thread 0 walking the chunks (kMaxChunks 64, chunk_len as attn_split.cuh)
-constexpr int kChunks = 64;
+// the merge as thread 0 walking the row's chunks (attn_split.cuh; splits() checks the cuts themselves)
+constexpr int kChunks = mg::kMaxChunks;
 __global__ void ref_merge(const float* scratch, const int32_t* pos, const float* gate, int64_t ld_gate, int n_head, int window,
                           uint16_t* act) {
     __shared__ float wt[kChunks];
@@ -82,10 +83,7 @@ __global__ void ref_merge(const float* scratch, const int32_t* pos, const float*
     constexpr int hd = mg::kHeadDim;
     const int r = blockIdx.x / n_head, head = blockIdx.x % n_head;
     const int p = pos[r];
-    const int64_t lo = window > 0 && p - window + 1 > 0 ? p - window + 1 : 0, n = p - lo + 1;
-    int64_t len = (n + kChunks - 1) / kChunks;
-    len = len < 16 ? 16 : (len + 31) / 32 * 32;
-    const int chunks = (int) ((n + len - 1) / len);
+    const int chunks = mg::split_of(p, window).chunks;
     // a chunk's output at [row][head][chunk][hd], its (max, sum) after every row's ([row][head][chunk][2])
     const int rows = (int) gridDim.x / n_head;
     const float* part = scratch + ((size_t) r * n_head + head) * kChunks * hd;
@@ -185,6 +183,24 @@ void glue(int rows, std::mt19937& g) {
     for (void* p : {(void*) dy, (void*) dm, (void*) dw, (void*) dw2, (void*) dw3, (void*) xa, (void*) xb, (void*) aa, (void*) ab,
                     (void*) na, (void*) nb})
         cudaFree(p);
+}
+
+// Every key of a row in exactly one chunk, in order, and no more chunks than the launch's grid holds.
+void splits() {
+    for (int window : {0, 2048})
+        for (int pos = 0; pos < 262144; ++pos) {
+            const mg::Split s = mg::split_of(pos, window);
+            int64_t next = s.lo;
+            for (int c = 0; c < s.chunks; ++c) {
+                if (s.first(c) != next || s.last(c) < s.first(c)) next = -2;
+                else next = s.last(c) + 1;
+            }
+            if (next != (int64_t) pos + 1 || s.chunks > mg::chunk_bound(s.n)) {
+                std::printf("FAIL split window %d pos %d: %d chunks\n", window, pos, s.chunks);
+                ++fails;
+                return;
+            }
+        }
 }
 
 // attn_decode on random queries and an fp16 cache, its merge against ref_merge over the chunks' scratch
@@ -305,6 +321,7 @@ int main() {
     softcap(5, 1024, 1025, 0, g);
     softcap(2, 1024, 1024, 1, g);
     merge(16, 2048, 8184, mg::KvType::I8, g);   // the path straddles the end of the ring
+    splits();
     if (cudaDeviceSynchronize() != cudaSuccess) {
         std::printf("FAIL: %s\n", cudaGetErrorString(cudaGetLastError()));
         return 1;

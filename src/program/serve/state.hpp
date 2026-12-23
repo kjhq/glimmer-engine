@@ -561,6 +561,7 @@ public:
         int n_dr = 0;
         std::unique_ptr<basalt::spec::SuffixDrafter> sfx;
         std::vector<int32_t> sbuf;   // a copy proposal can be wider than the neural drafts
+        bool copying = false;        // the last window was a full lookup and every token held
         int pen_n = 0;                 ///< the request's penalty window (penalty_last_n; 0: no penalties)
         int64_t windows = 0;   ///< the request's windows in this slot, for BDONE
         int64_t solo_windows = 0;   ///< consecutive windows with no other active slot
