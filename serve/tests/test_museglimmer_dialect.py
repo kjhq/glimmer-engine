@@ -826,6 +826,14 @@ class BareZeroArgToolCall(unittest.TestCase):
                     events = parse(" to=" + recipient + MESSAGE + suffix, None, tools, stream_tools=stream_tools)
                     self.assertEqual(events, [], (recipient, suffix, stream_tools))
 
+    def test_schema_that_may_refuse_an_empty_object_gets_no_invented_call(self):
+        need = {"required": ["tz"]}
+        for extra in ({"minProperties": 1}, {"$ref": "#/$defs/args", "$defs": {"args": need}}, {"allOf": [need]},
+                      {"anyOf": [need]}, {"oneOf": [need]}, {"enum": [{"tz": "UTC"}]}):
+            tools = [{"name": "clock", "description": "c", "parameters": {"type": "object", **extra}}]
+            for stream_tools in (True, False):
+                self.assertEqual(parse(" to=clock" + MESSAGE + EOT, None, tools, stream_tools=stream_tools), [], extra)
+
     def test_capped_finish_drops_truncated_recipient_header(self):
         import threading
         from serve.api.openai import openai_chunks

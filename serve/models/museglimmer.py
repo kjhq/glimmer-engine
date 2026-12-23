@@ -183,12 +183,14 @@ class GlimmerParser:
         self.started = False
 
     def _bare_call(self, out: list) -> bool:
-        """An empty message addressed to a known tool with no required parameters: emit a `{}` call."""
+        """An empty message addressed to a known tool that takes `{}`: emit that call."""
         tool = self.tools.get(self.recipient)
         if tool is None:
             return False
         params = tool.get("parameters") if isinstance(tool.get("parameters"), dict) else {}
-        if params.get("required"):
+        # `{}` has to be known valid: a schema that asks for more in any other form gets no invented call.
+        if any(params.get(key) for key in ("required", "minProperties", "$ref", "$dynamicRef", "allOf", "anyOf",
+                                           "oneOf", "not", "if", "enum", "const")):
             return False
         call = ToolCall(name=self.recipient, arguments={})
         if self.stream_tools:
