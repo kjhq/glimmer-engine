@@ -242,6 +242,8 @@ public:
     // Sessions returning copy_drafts() == false are pruning-only under grammars by design (no forced appends).
     bool can_grammar_draft() const { return rt_.session().copy_drafts(); }
     void note_grammar_draft(bool pruned, bool added);
+    // Whether the reply's grammar, fed up to its last token, takes all n proposals: then no neural drafts are needed behind them.
+    bool grammar_keeps(const int32_t* proposals, int n) const;
     bool can_continue_after_redraw(bool greedy) const { return tree_acc_ < 0 && (!own_drafts_ || greedy); }
     int before_window(int T, int64_t at);
     int32_t* history_stage();
@@ -287,7 +289,8 @@ public:
             int pre_match = 0;
             const int pre_k = rt_.sfx->propose_after(outv.data() + e0, (size_t) (a - e0 + 1), max_window() - 1, sbuf_.data(), &pre_match);
             if (rt_.sfx->replaces_launch(pre_match, pre_k, max_window(),
-                                         rt_.policy->lookup_rate(pre_match) >= 0.90, grammar_window)) {
+                                         rt_.policy->lookup_rate(pre_match) >= 0.90, false) &&
+                (!grammar_window || grammar_keeps(sbuf_.data(), pre_k))) {
                 if (draft_log_ != nullptr) {   // --draft-log: one line per skipped drafter launch (the K counter)
                     std::fprintf(draft_log_, "K %d %d %d\n", pre_match, pre_k, max_window());
                 }
