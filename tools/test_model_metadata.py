@@ -150,8 +150,9 @@ def test_max_gpus_is_the_adapters():
 
 
 def test_kv_flag_is_declared_for_the_architectures_that_take_it():
-    declared = set(flags()["engine"]["kv"]["flag"]["models"])
-    for arch in {a for a, _ in registry().values()}:
+    archs = {a for a, _ in registry().values()}
+    declared = set(flags()["engine"]["kv"]["flag"].get("models", archs))  # none named: every model takes it
+    for arch in archs:
         assert (arch in declared) == bool(source_kv(arch)), arch
 
 

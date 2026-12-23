@@ -43,11 +43,11 @@ hold fails to link: add it to the list in `src/platform/cublas_library.cpp`.
 
 ## What is in the repository
 
-- `src/`, `include/`: the engine (`basalt`, `basalt-bench`, `basalt-vision`).
+- `src/`, `include/`: the engine (`basalt`, `basalt-bench`, `basalt-device`).
 - `serve/`: the Python server with the OpenAI and Anthropic API and the stats page.
 - `tools/`: the converter (`tools/convert/convert.py`), the `.basalt` reader (`model_file.py`), the quality suite (`quality_suite/`), the wikitext KLD gate (`ppl_gate.py`), the
   greedy-identity check and the tokenizer.
-- `tests/`: parity and unit tests. `data/`: expert profiles (`data/profiles`) and benchmark fixtures (`data/bench`).
+- `tests/`: parity and unit tests. `data/`: the flag table (`flags.toml`) and benchmark fixtures (`data/bench`).
 
 The build fetches nothing. The ggml and llama.cpp parts Basalt uses (quantization formats, CPU dot products, MMQ) are in `src/` and
 `include/basalt/ggml/`, under the MIT licence in `THIRD_PARTY_LICENSES`.
@@ -59,7 +59,7 @@ The build fetches nothing. The ggml and llama.cpp parts Basalt uses (quantizatio
 The release preset uses Ninja on Linux and Visual Studio on Windows. Its two steps also run alone, and take options:
 
 ```sh
-cmake --preset release -DBASALT_MODELS=qwen4exp -DBUILD_TESTING=ON
+cmake --preset release -DBUILD_TESTING=ON
 cmake --build --preset release
 ```
 
@@ -95,7 +95,7 @@ Use a separate worktree for each build that needs its own `bin/`. Replace `PACK`
   paths and other options fixed between stages. Use a fresh build folder when any of them change.
 
 ```sh
-cmake -S . -B build-pgo -G Ninja -DBASALT_MODELS=mistral5 -DBASALT_PGO=GENERATE
+cmake -S . -B build-pgo -G Ninja -DBASALT_PGO=GENERATE
 cmake --build build-pgo --target basalt-bench
 bin/basalt-bench --model PACK -t conv,struct,prose
 cmake -S . -B build-pgo -DBASALT_PGO=USE
@@ -107,7 +107,7 @@ cmake --build build-pgo --target basalt-bench
   optimize the same binary before rebuilding. The optimized copy leaves `bin/basalt` in place.
 
 ```sh
-cmake -S . -B build-bolt -G Ninja -DBASALT_MODELS=mistral5 -DBASALT_BOLT=ON
+cmake -S . -B build-bolt -G Ninja -DBASALT_BOLT=ON
 cmake --build build-bolt --target basalt-bench bolt-instrument
 bin/basalt-bench --engine bin/basalt-instrument --model PACK -t conv,struct,prose
 cmake --build build-bolt --target bolt-optimize
@@ -117,45 +117,19 @@ bin/basalt-bench --engine bin/basalt-bolt --model PACK -t conv,struct,prose
 To combine all three, add `-DBASALT_HOST_TUNE=znver5 -DBASALT_BOLT=ON` to the first PGO configure. After the `USE` build,
 run the BOLT steps starting with the `bolt-instrument` build, replacing `build-bolt` with `build-pgo`.
 
-## Building only some models
+## The model list
 
-`-DBASALT_MODELS=<ids>` is a semicolon list of architecture ids, or `all`, the default, which builds every model, including any added later. A model left out is not compiled at
-all: its C++ and CUDA sources, its kernels and its tests are skipped, which is most of the build time for DeepSeek.
-
-| Model | Id |
-| --- | --- |
-| Qwen3.8-Flash-Next, Qwen4-35B-A3B | `qwen4exp` |
-| DeepSeek-V4.1-Flash | `deepseek41` |
-| Qwen3.8-27B | `qwen35` |
-| Qwen3.6-35B-A3B | `qwen35moe` |
-| Hy4-flash | `hy4flash` |
-| Inkling 2 Mini | `inkling2` |
-| ERNIE-5.5-Flash | `ernie55` |
-| Gemma 4 | `gemma4` |
-| GLM-5.3-Flash | `glm5next` |
-
-```sh
-cmake -S . -B build -DBASALT_MODELS=qwen4exp                  # Flash-Next and Qwen4-35B-A3B only
-cmake -S . -B build -DBASALT_MODELS=deepseek41                # DeepSeek only
-cmake -S . -B build -DBASALT_MODELS=qwen35                    # the 27B only
-cmake -S . -B build -DBASALT_MODELS=hy4flash                  # Hy4-flash only
-cmake -S . -B build -DBASALT_MODELS=inkling2                  # Inkling 2 Mini only
-cmake -S . -B build -DBASALT_MODELS=ernie55                   # ERNIE-5.5-Flash only
-cmake -S . -B build "-DBASALT_MODELS=qwen4exp;deepseek41"     # a list; quote the semicolon
-```
+`cmake/models.cmake` lists the models a build holds: `museglimmer` alone. `-DBASALT_MODELS` takes that id or `all`, the default,
+which is the same; an unknown id or an empty value stops the configure and names the valid ids. A pack of another architecture
+is refused at load with an error that names it.
 
 For single-configuration generators, Basalt defaults to `Release` when no build type is set. Pass `-DCMAKE_BUILD_TYPE=Debug` to build with debug settings.
-
-An unknown id or an empty value stops the configure and names the valid ids. A pack of a model the build left out fails at load with
-`architecture is 'deepseek41', a Basalt model this build left out (built with BASALT_MODELS=qwen4exp); rebuild with cmake
--DBASALT_MODELS="qwen4exp;deepseek41;qwen35" to load it`. The value is kept in the build folder's cache: to change it, pass the option again (`-DBASALT_MODELS=all` goes back to every
-model).
 
 ## Tests
 
 Configure with `-DBUILD_TESTING=ON`, build, and run `ctest --test-dir build`.
 
-- Kernel parity tests need the GPU. `expert_parity` and `pool_test` use a synthetic fixture; `--file experts.bin` checks real blobs.
+- Kernel parity tests need the GPU.
 - Python tests: `uv sync --group test`, then `.venv/bin/python -m pytest -q` from the repository root. `pytest.ini` names `serve/tests` and `tools`, so the server, tool, converter and migration tests run in one pass. CTest runs drivers that take a native executable as an argument.
 - Tokenizer parity: register `tokenizer_parity` with `-DBASALT_TOKENIZER_DIR=<a pack's tokenizer/ directory>`.
 

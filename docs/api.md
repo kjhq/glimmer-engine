@@ -16,9 +16,8 @@ check that both pages still render.
 - On `/v1/responses`, replayed `compaction` or `context_compaction` snapshots leave one
   `[Compacted context unavailable]` notice in the system prompt. Send readable conversation items too.
   A snapshot alone returns HTTP 400.
-- A `system` or `developer` message after the first keeps its role and its place on Muse Glimmer and Mistral 5 Nano,
-  whose prompt formats take a system turn anywhere. On the other models it is sent as a user message in its place, and so
-  is one that holds a picture.
+- A `system` or `developer` message after the first keeps its role and its place, since Muse Glimmer's prompt format takes a
+  system turn anywhere. One that holds a picture is sent as a user message in its place.
 - On `/v1/messages` and `/v1/messages/count_tokens`, tools with `defer_loading: true` stay out of the prompt
   prefix. A client-side search returns `{"type": "tool_reference", "tool_name": "read_file"}` blocks inside
   `tool_result.content`. Keep the deferred definitions in `tools` on later turns so each search result can

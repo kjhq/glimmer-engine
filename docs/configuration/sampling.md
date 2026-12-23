@@ -11,15 +11,14 @@ when the defaults raise the penalty with all three of `top_k`, `top_p` and `min_
 | Field | Type, values | What it does |
 | --- | --- | --- |
 | `temperature` | number >= 0 | `0` is greedy. Greedy requests stay exact under every other setting. |
-| `logit_bias` | token IDs mapped to numbers from -100 to 100 | Add a bias before penalties and sampling. `{"123": -100}` bans token 123. On Qwen4, Flash-Next and Gemma 4 each request keeps its own map, including when several requests decode together. |
+| `logit_bias` | token IDs mapped to numbers from -100 to 100 | Add a bias before penalties and sampling. `{"123": -100}` bans token 123. Each request keeps its own map, including when several requests decode together. |
 | `top_p` | (0, 1] | Keep the smallest set reaching this probability. `1` is off. |
 | `top_k` | integer >= -1 | Keep the K likeliest tokens. `0` or `-1` is off. |
 | `min_p` | [0, 1] | Drop tokens below `min_p` times the top token's probability. |
 | `repetition_penalty` | > 0 | Multiplicative penalty on tokens in the window. `1` is off. |
 | `presence_penalty`, `frequency_penalty` | number | Flat, and count-based, penalties. `0` is off. |
 | `penalty_last_n` | 0..4096 | Window for the penalties (default 64). |
-| `seed` | integer | Fixes the draw for a reproducible sampled reply on Qwen3.8-27B; on Flash-Next the same seeded request repeats run to run for the same session history (the same requests in the same order, one at a time; see [adaptive tier](adaptive.md)). Without one, a request with `top_k` 1 to 64 on a model with a block drafter (Qwen3.8-27B) draws its drafts and keeps them by speculative sampling ([precision](../precision/qwen38-27b.md#sampling-with-drafts)): the same distribution, more drafts kept, but the text then depends on the windows the draft policy picks. |
-| `relaxed_drafting` | [0, 1] or `false` | This request's relaxed-drafting threshold. `false` or `0` forces exact sampling. |
+| `seed` | integer | Fixes the draw for a reproducible sampled reply. Without one, a drafted request may draw its drafts and keep them by speculative sampling: the same distribution, but the text then depends on the windows the draft policy picks. |
 | `tfs` | [0, 1] | Tail-free sampling (koboldcpp's `sample_tail_free`): cut the list where its normalized second-derivative mass passes `tfs`. `0` or `1` is off. Needs `top_k` 1..64. |
 | `typical` | [0, 1] | Locally typical sampling: keep the smallest set of tokens whose shifted score holds `typical` of the mass. `0` or `1` is off. Needs `top_k` 1..64. |
 | `top_a` | [0, 1] | Keep tokens with p >= `top_a` * p_max². `0` is off. Needs `top_k` 1..64. |
@@ -36,15 +35,10 @@ Also read: `max_tokens` / `max_completion_tokens` (`0` or `-1` = the rest of the
 llama.cpp clients also work: `POST /tokenize` (`content`, `parse_special`) and `/detokenize` (`tokens`) use the model's tokenizer, `/props` reports `chat_template_caps` for the model (tool calls, parallel calls, reasoning effort,
 system role, preserve reasoning), `chat_template_kwargs.preserve_reasoning` keeps earlier turns' thinking in the prompt, and
 `reasoning_budget` is read on the chat endpoint: `0` is thinking off, `-1` is no cap at the highest effort, and N > 0 is an N-token
-budget at the level it names (up to 2048 low, up to 8192 medium, else high; DeepSeek renders medium as high, 75 of 100; Hy4-flash renders low and medium as high). When fields disagree, off from any of them wins, then
+budget at the level it names (up to 2048 low, up to 8192 medium, else high). When fields disagree, off from any of them wins, then
 `chat_template_kwargs.reasoning_effort`, then `reasoning_effort`, then the level a `reasoning_budget` implies, and last the entry's
 `reasoning-effort` (unset: the template's default). For the token
 cap, `reasoning_budget_tokens` wins over `thinking_budget_tokens`, then `reasoning_budget`, then `thinking.budget_tokens`.
-`chat_template_kwargs.terse` (Qwen4) appends the Qwen Sharp terse block to the last leading client system message (or
-its own system turn after the effort/tools turn when none leads); off by default, `true` asks for it. The server's
-`terse` option (config `"terse": true`, `--terse`) makes it the default for requests that set no `terse` switch.
-Turning it on, or changing it within a conversation, changes the first system turn, so a stored conversation or its
-checkpoint misses once and the prompt is read again.
 
 When the server closes the thinking itself, the usage says why in `reasoning_wrap_up`: `budget` (the token budget was reached) or
 `loop` (a repeated token or code block). It is in `usage.completion_tokens_details` on the chat endpoint, in `usage.output_tokens_details` on
@@ -54,15 +48,12 @@ A conversation whose last message is the assistant's own text (no tool calls), w
 from that text, as llama.cpp's server and Anthropic's Messages API continue it. With thinking on, or on a template whose thinking
 off still opens a short thinking block, such a message stays a finished turn and the reply starts after it.
 
-### Varying the thinking budget in a Qwen4 conversation
+### Varying the thinking budget in a conversation
 
-The Qwen4 encoder puts the effort before your system message. Switching from `high` to `low`
-changes the start of the prompt, so even an unchanged history can require a full read.
-To limit thinking on shorter turns while keeping the same prefix, keep `reasoning_effort` fixed
-and vary `reasoning_budget_tokens`. For example, send `"reasoning_effort": "high"` with
-`"reasoning_budget_tokens": 512` for a lookup and `8192` for an edit. This caps the number
-of thinking tokens. It does not change the effort instruction. If you need different instructions,
-keep a separate conversation for each level.
+The reasoning effort is written into the start of the prompt, so changing it can require a full read of an unchanged history.
+To limit thinking on shorter turns while keeping the same prefix, keep `reasoning_effort` fixed and vary
+`reasoning_budget_tokens`, for example 512 for a lookup and 8192 for an edit. This caps the number of thinking tokens. It
+does not change the effort instruction.
 
 ## Prompt progress
 
@@ -163,7 +154,7 @@ unquoted text or a schema-checked JSON object. A leading `{` followed by `"` or 
 brace, selects the object grammar; a string that starts that way can use a quoted JSON string. Other constrained value
 unions keep their existing grammar.
 
-Qwen raw parameter values can contain a literal `</parameter>`. A following parameter or function close makes the tag
+Raw `<parameter=...>` values (the `plain` ChatML dialect) can contain a literal `</parameter>`. A following parameter or function close makes the tag
 structural even across ASCII whitespace. Unicode spaces such as a nonbreaking space remain part of the value.
 While required parameters remain, the grammar also restricts closing tags on their own lines.
 

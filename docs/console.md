@@ -51,10 +51,9 @@ He runs on the loaded model itself, so he is as good as that model is at calling
 writes anything:
 
 - **`live_state`:** the server as the console sees it now. The version and commit; each GPU with its VRAM used and how much
-  of it is experts and KV cache; every configured model with its status (loaded, asleep, parked in RAM, unloaded, failed), its
+  of it is weights and KV cache; every configured model with its status (loaded, asleep, parked in RAM, unloaded, failed), its
   cards, context, slots and own decode rate; the model the chat talks to; the shown model's context and slots, recent and best
-  decode and prefill, the last prompt and its cache hit, and where the last request's expert lookups were served (VRAM, a
-  peer card, CPU and RAM, the SSD); the last Benchmark run in this tab; and the `--config` file as written and the command line,
+  decode and prefill, the last prompt and its cache hit; the last Benchmark run in this tab; and the `--config` file as written and the command line,
   with the value of every secret hidden (`GET /api/salty/config`), the machine's cards, in use or not, and the model files beside yours that the config does not use.
 - **`search_docs`:** the best-matching sections of `docs/` for a query, each with a short snippet (`GET /api/docs/search?q=`). A
   section needs one of the words; one that matches more of them, or matches in its heading or file name, ranks first.
@@ -80,7 +79,7 @@ waits at the foot of the drawer with a tip; click him for the next one.
 
 ### Changing the config
 
-Ask for a change ("use both cards", "give Mistral more context") and the answer ends with a card, one per
+Ask for a change ("use both cards", "give glimmer more context") and the answer ends with a card, one per
 block: the settings that change, old and new, and Apply. Its tooltip names the model, or the `engine` or `server` block, it
 is for, and Salty says it in his answer. Apply opens the change in the [config editor](#the-config-editor), marked in its place in
 the file, and nothing is written until you press Save there.

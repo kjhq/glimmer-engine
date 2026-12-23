@@ -18,8 +18,6 @@ cmake --build build
 ctest --test-dir build -L cpu -LE avx512 -j 8 --output-on-failure
 ```
 
-`-DBASALT_MODELS="inkling2;qwen4exp"` builds only the models named, which is much quicker for a first build; `all` builds every model.
-
 `CUDACXX` names the toolkit's own `nvcc`: the `nvcc` of a distribution's CUDA package can stop on an SVE declaration in
 `math-vector.h` from the system's glibc. CMake picks Arm64 from the machine and defaults the architecture to 121 there, so
 `-DCMAKE_CUDA_ARCHITECTURES=121` only says it. `-DCMAKE_CUDA_ARCHITECTURES=120` on an Arm64 host builds for a discrete card.
@@ -46,8 +44,8 @@ itself. Serve it with an Arm64 Python.
 ## What an Arm64 build changes
 
 - **CPU kernels are NEON.** The dot products and activation quantizers of every format a pack uses are generated from llama.cpp's
-  Arm code (`tools/port/extract_ggml_neon.py`), NVFP4, MXFP4, MXFP8 and Q2_0 rows are Basalt's own, and the vision encoder's CPU product folds its
-  lanes in the AVX2 file's order. They need the Armv8.2 dot product: GCC and Clang are passed `-march=armv8.2-a+dotprod`, MSVC has
+  Arm code, NVFP4, MXFP4, MXFP8 and Q2_0 rows are Basalt's own.
+  They need the Armv8.2 dot product: GCC and Clang are passed `-march=armv8.2-a+dotprod`, MSVC has
   no such switch, so its gate is the run-time probe (`cpu_has_arm_dotprod`) the dispatch already consults.
 - **No fused multiply-add the source did not ask for.** The build sets `-ffp-contract=off`, so a scalar reference rounds as it does
   on x86; the kernels ask for the FMAs they want. MSVC contracts nothing on its own and needs no switch.
@@ -83,14 +81,6 @@ unexpanded page file does not shrink the carve-out itself, and catching virtual-
 faults in). Without a larger shared segment or host readings, both figures stay within NVML's carve-out. The GPU has
 no DXGI non-local budget: host registrations take what the driver grants, as on Linux.
 
-When an integrated GPU holds every routed expert in device memory and no explicit `--resident-budget-gib` is set, the
-planner skips duplicating lendable expert slots and adaptive swap spares in host RAM (charging only the locked
-checkpoint pool ahead of cache sizing rather than probing `cudaHostAlloc` against unified memory). Evicted or lent slots
-refill directly from the mapped expert file instead of copying back into host RAM homes. When `--ple-io` is omitted on
-an integrated GPU, Basalt selects `--ple-io ram` automatically only when the n-gram table, routed experts (net of any
-dedicated carve-out for physical RAM), `--ram-reserve-mib`, and a 6 GiB safety margin fit within both available physical
-RAM and remaining OS commit charge; passing `--ple-io direct` or `--ple-io ram` always takes precedence.
-
 ## Benchmarks
 
 NVML reads little of an integrated GPU: no power limit or real PCIe link, and on Linux no memory size (on Windows it reports the
@@ -104,8 +94,8 @@ number alone. It must round to a positive whole number of watts.
 
 ## Quality
 
-The GPU kernels are the discrete card's, compiled for 12.1, and give the same output as on that card. The NEON expert kernels sum in a different order from the AVX-512 ones, so CPU
-experts are not bit-identical to an x86 build. EXL3's NEON path follows the scalar EXL3 row accumulation order.
+The GPU kernels are the discrete card's, compiled for 12.1, and give the same output as on that card. The NEON CPU kernels are
+references for the tests; no token goes through them.
 
 ## Limits
 
@@ -114,5 +104,3 @@ experts are not bit-identical to an x86 build. EXL3's NEON path follows the scal
   running engine stalls. While serving on an integrated GPU under Windows, Basalt holds a system and display wake request to
   prevent idle display sleep; closing the lid or sleeping the machine manually still interrupts serving.
 - The GPU kernels are the ones of the discrete card, compiled for 12.1; nothing is tuned for the integrated GPU's memory.
-- Output of the NEON kernels is not bit-identical to the x86 kernels: greedy tokens can differ from an x86 build of the same pack
-  when experts run on the CPU.

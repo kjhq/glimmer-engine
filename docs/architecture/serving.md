@@ -22,10 +22,8 @@ pays no indirect call. `Flow::next` returns to command dispatch; `Flow::error` e
 | A model that offers only sessions | `session_engine.cpp` |
 | The console's figures once the server sends `STATS` (XSLOT, XMAP, INFO cards=) | `console_stats.hpp`, `commands.cpp` |
 
-A model with its own serving derives from both classes in its own folder; see `src/models/qwen4exp/serve/`.
-
 The protocol text and error paths are shared contracts with the Python server and the benchmark client. A structural
-change preserves those contracts and is checked against a frozen engine with fixed expert placement, including batch
+change preserves those contracts and is checked against a frozen engine, including batch
 slots, cancellation and conversation restoration.
 
 On the Python side, `ProcessEngine` keeps the admission queue and its locks across restarts.
@@ -58,7 +56,7 @@ Before the parked read continues, newly admitted slots with zero or one output t
 can pass through the server's stream parser too. A parked partition belongs to the exact
 prompt; a changed suffix can reuse its valid prefix but does not inherit the partition. The extra turn runs at most
 sixty-four batch rounds, applies leading active-slot stops, and gives pending control commands their place. It is
-best-effort when a slot waits for KV room. Only single-GPU Inkling reads opt in; other adapters keep their
+best-effort when a slot waits for KV room. An adapter opts in; the others keep their
 existing prompt scheduling.
 
 ## Restored conversation buffers
@@ -70,7 +68,7 @@ for a copy. The free RAM check adds the new checkpoint entries to the capture co
 already in RAM.
 A request resuming part of the live chain keeps that chain in the session.
 
-Qwen4's outgoing conversation capture can retain host K/V buffers physically restored into the same session.
+An outgoing conversation capture can retain host K/V buffers physically restored into the same session.
 Capture reuses complete pages and index rows before the first rewritten token and copies the moving tail and draft.
 The retained buffers count against the conversation RAM budget, and capture admission includes their allocation peak.
 Retained captures reserve at most 256 KiB of spare payload per buffer when extending a loaded tail.
@@ -103,6 +101,6 @@ server retries once from the immutable bytes verified when the encoder published
 them, then drops the affected handles so later requests use those bytes directly.
 Attaching another engine also drops handles. The verified Python bytes share the
 existing image cache budget and eviction lifetime. Engines without the capability,
-sidecar vision and videos retain the SVE protocol. Mixed image/video requests use
+and videos, retain the SVE protocol. Mixed image/video requests use
 SVE for every record. With the option on, no picture goes by its identity alone. The
 existing KV checkpoint policy applies.

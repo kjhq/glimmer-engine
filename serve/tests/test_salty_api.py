@@ -226,21 +226,21 @@ class RealDocs(unittest.TestCase):
     def test_ranking(self):
         from serve.docs_api import INDEX
         top = lambda q: [(x["path"], x["heading"]) for x in INDEX.search(q)]
-        self.assertIn(("configuration/gpus.md", "Peer mode"), top("peer"))
-        self.assertIn("configuration/gpus.md", [p for p, _ in top("gpu-mode peer")[:3]])
+        self.assertIn(("configuration/gpus.md", "Split mode"), top("split"))
+        self.assertIn("configuration/gpus.md", [p for p, _ in top("gpu-mode split")[:3]])
         self.assertEqual(top("kv cache fp8")[0], ("configuration/index.md", "Context and KV cache"))
         self.assertEqual(top("max-running")[0], ("configuration/index.md", "Slots"))
         for q in ("what is Basalt", "whats basalt", "who founded basalt"):
             self.assertEqual(top(q)[0][0], "about.md", q)
         self.assertTrue(all(len(x["snippet"]) <= 310 for x in INDEX.search("kv")))
-        self.assertFalse(any(p.startswith(("community/", "img/", "assets/")) for q in ("peer", "kv", "run") for p, _ in top(q)))
+        self.assertFalse(any(p.startswith(("community/", "img/", "assets/")) for q in ("split", "kv", "run") for p, _ in top(q)))
 
     def test_questions_find_their_section(self):
         from serve.docs_api import INDEX
         asked = [
-            ("Which model should I run on my card?", "models/qwen4-35b-a3b.md", "Memory and cards"),
+            ("How much memory does Muse Glimmer need on several cards?", "models/museglimmer.md", "Several cards"),
             ("How can I tell when the model has finished loading?", "running.md", "Start-up"),
-            ("Which KV format should I use for Qwen4-35B-A3B?", "models/qwen4-35b-a3b.md", "KV cache formats"),
+            ("How many GiB do the weights and KV cache of Muse Glimmer take?", "models/museglimmer.md", "Memory"),
             ("How do I turn speculative drafting off?", "configuration/index.md", "Drafting"),
             ("What settings should I use for a low-VRAM card?", "configuration/examples.md", "A low-VRAM card"),
             ("Is my decode speed normal or is something slow?", "models/", "Speed"),   # names no model: any model's Speed section
@@ -297,13 +297,13 @@ class Routes(unittest.TestCase):
             return e.code, json.loads(e.read())
 
     def test_search_and_read(self):
-        code, body = self.get("/api/docs/search?q=" + urllib.parse.quote("gpu-mode peer"))
+        code, body = self.get("/api/docs/search?q=" + urllib.parse.quote("gpu-mode split"))
         self.assertEqual(code, 200)
         self.assertLessEqual(len(body["results"]), TOP)
         self.assertEqual(set(body["results"][0]), {"path", "heading", "snippet"})
-        code, body = self.get("/api/docs/read?path=configuration/gpus.md&section=Peer%20mode")
+        code, body = self.get("/api/docs/read?path=configuration/gpus.md&section=Split%20mode")
         self.assertEqual(code, 200)
-        self.assertTrue(body["content"].startswith("## Peer mode"))
+        self.assertTrue(body["content"].startswith("## Split mode"))
         self.assertEqual(self.get("/api/docs/search?q=")[0], 400)
         self.assertEqual(self.get("/api/docs/read?path=..%2Fserve%2Fserver.py")[0], 400)
         self.assertEqual(self.get("/api/docs/read?path=%2Fetc%2Fpasswd")[0], 400)

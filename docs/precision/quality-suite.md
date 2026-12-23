@@ -2,12 +2,12 @@
 
 The quality suite is how Basalt measures the quality of a model's weights, kernels and options: mean KLD, top-1 agreement and
 the PPL ratio against a stored BF16 reference, on chat conversations, through the same decode path that serves requests. Its scripts
-are in `tools/quality_suite/`. The KLD numbers on some model pages come from [wikitext KLD](quality.md#wikitext-kld).
+are in `tools/quality_suite/`. A quicker, older check is [wikitext KLD](quality.md#wikitext-kld).
 
 ## What it is
 
 - **Corpus:** 417 conversations of 416,134 tokens from public datasets with permissive licences. The prompts are fixed (sources, ids,
-  seeds and token caps are in `gen.py`), so every model is scored on the same prompts. Only the model that writes the assistant turns
+  seeds and token caps are in upstream's `gen.py`), so every model is scored on the same prompts. Only the model that writes the assistant turns
   changes.
 - **Assistant turns:** the BF16 model writes them itself, greedy, through vLLM. A conversation is text the model would produce, which
   is the regime the scores are meant to describe.
@@ -66,42 +66,11 @@ context length, logprobs mode, cut), the model path, the SHA-256 of the checkpoi
 `slim_ref.py --roles 1` keeps the assistant rows only (about a fifth of the full file); a cut of 1e-5 halves that again with no
 measurable bias on this corpus. The scorers take either.
 
-## Build a reference
+## Get a reference
 
-One NVIDIA GPU and the BF16 checkpoint. vLLM is the only reference engine, and it is not a Basalt dependency: install it only to build
-a reference. A model that does not fit the card runs with CPU offload; the settings are recorded in the file's metadata.
-
-The scripts download nothing and the repository ships no data. The sources are public datasets under MIT or Apache-2.0
-(the table above); fetch them with the hf CLI into one directory, in the layout `gen.py` reads:
-
-```sh
-D=data
-hf download HuggingFaceH4/ultrachat_200k --repo-type dataset --include "data/test_sft*" --local-dir $D/ultrachat
-hf download ise-uiuc/Magicoder-OSS-Instruct-75K --repo-type dataset --include "data-oss_instruct-decontaminated.jsonl" --local-dir $D/magicoder
-hf download openai/gsm8k --repo-type dataset --include "main/test*" --local-dir $D/gsm8k
-hf download OpenAssistant/oasst1 --repo-type dataset --include "data/train*" --local-dir $D/oasst1
-hf download glaiveai/glaive-function-calling-v2 --repo-type dataset --include "glaive-function-calling-v2.json" --local-dir $D/glaive
-hf download abisee/cnn_dailymail --repo-type dataset --include "3.0.0/validation*" --local-dir $D/cnn
-```
-
-```sh
-pip install vllm transformers pandas safetensors numpy      # vLLM 0.34.0 built the published references
-python3 tools/quality_suite/gen.py --model CHECKPOINT_DIR --data $D --out WORK [--offload-gb N] [--max-model-len 34000] [--max-seqs 320]
-python3 tools/quality_suite/extract.py WORK/corpus.jsonl WORK/ref.safetensors --model CHECKPOINT_DIR [--offload-gb N]
-python3 tools/quality_suite/slim_ref.py WORK/ref.safetensors WORK/ref_assistant.safetensors --roles 1
-```
-
-`--offload-gb` is vLLM's `cpu_offload_gb`, `--max-seqs` its `max_num_seqs`. A mixture-of-experts model needs a vLLM MoE backend that
-avoids the fused-MoE JIT (it can start many compiler processes and fill RAM): `--moe-backend triton`. A dense model needs none.
-Generation is limited by the KV cache and, with offload, by PCIe; extraction is prefill only and runs faster per token.
-`extract.py --model-name` and `--model-sha` set the name and checkpoint hash recorded in the metadata.
-
-The corpus builder and the role masks read the chat markup of the checkpoint's family, picked from its `config.json` `model_type`:
-Gemma 4 (turn, thought-channel and tool-response tokens, and its tool-call format, from the chat template) and Qwen4 (the
-checkpoint's own encoder, `encoding_qwen4.py`, with reasoning effort off: the empty `<think></think>` is part of the prompt, a tool
-call ends its turn with `<|im_end|>` and the canned response is a `tool` turn). Another model family needs its own markup in
-`common.py` and `gen.py` before it can have a reference. A Qwen4 checkpoint needs a vLLM with Qwen4 support (vLLM PR #71659 or later),
-run with `VLLM_ENABLE_V1_MULTIPROCESSING=0` (CUDA is already initialized when its engine process would be forked).
+Muse Glimmer's reference is in the [Basalt quality dataset](https://huggingface.co/datasets/jesdga/basalt-quality-v2/tree/main).
+The scripts that generated the corpus and extracted the references (`gen.py`, `extract.py`, vLLM) are
+[upstream's](https://github.com/jesdga95/basalt/tree/main/tools/quality_suite) and are not in this fork.
 
 ## Score a Basalt pack
 
@@ -132,9 +101,8 @@ slice. In a paired comparison, both builds must cover the same conversations, so
 The scorer checks each scored row's target token against the reference. If repeated tokens make the position convention ambiguous,
 pass `--basalt-position source` for the position before the target or `--basalt-position target` for the target's position.
 
-Which models: any model whose session returns head logits (`copy_logits`), which every model in the tree does. The request goes
-through the shared serving loop and the same teacher-forced path as the wikitext gate (`ppl=K`), so the model plugs in nothing of
-its own. The stream is forced token by token, with no drafting. A stream with a token outside the vocabulary, a scored position
+The request goes
+through the shared serving loop and the same teacher-forced path as the wikitext gate (`ppl=K`). The stream is forced token by token, with no drafting. A stream with a token outside the vocabulary, a scored position
 outside the stream, a `score_top` above 256 or an image in the request is refused with an `ERR` line.
 
 ## Score a GGUF
@@ -180,8 +148,7 @@ measures the error bars at smaller subsamples.
 
 `--smoke` (in `basalt-bench --quality`, `score.py`, `make_req.py` and `basalt_score.py`) selects every 20th conversation shorter than 5,000 tokens: 21
 conversations, 14,226 tokens, 11,864 assistant rows, a mix of chat, code, reasoning, multilingual and tool conversations. The test inputs
-must cover exactly those conversations. It is a quick check of a change, not the gate. `gen.py --smoke` writes a corpus of two
-conversations per kind (no long ones) to try the settings and the speed.
+must cover exactly those conversations. It is a quick check of a change, not the gate.
 
 ## Gate
 

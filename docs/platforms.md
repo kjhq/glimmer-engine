@@ -4,9 +4,7 @@ Linux x64 and Windows x64 with NVIDIA Blackwell (sm_120), and Arm64 with an inte
 Spark and Windows on Arm on the RTX Spark laptops, described in [arm64](arm64.md). Linux x64 is where the engine is tested and
 benchmarked. CI builds all four and runs the CPU tests on each. The GPU tests and the quality suite need a card.
 
-The main card is this build's Blackwell (sm_120 on x86-64, sm_121 on Arm64), with one exception in the multi-GPU tier: when built with `-DPEER_ADA=ON` or `-DPEER_AMPERE=ON`, a second card of sm_89 (Ada) or sm_86 / sm_80 (Ampere) can be a Flash-Next, GLM-5.3-Flash, DeepSeek or Hy4-flash peer that holds and
-computes experts (`gpu-mode peer`, [GPUs](configuration/gpus.md#an-older-peer-card)); every other path and every other
-architecture is Blackwell-only.
+Every card is this build's Blackwell: sm_120 on x86-64, sm_121 on Arm64.
 
 | | Linux | Windows | Linux Arm64 | Windows Arm64 |
 | --- | --- | --- | --- | --- |
@@ -22,7 +20,7 @@ environment and installs a Python 3.12-3.14 where there is none.
 
 Each release carries `basalt-vX.Y.Z-linux-x64.tar.gz`, `basalt-vX.Y.Z-linux-arm64.tar.gz` (the DGX Spark's, built for 12.1),
 `basalt-vX.Y.Z-windows-x64.zip` and `basalt-vX.Y.Z-windows-arm64.zip` (the RTX Spark's, likewise built for 12.1):
-`bin/` (`basalt`, `basalt-bench`, `basalt-device`, `basalt-vision`), `serve/`, `tools/` (what the server imports), `data/`,
+`bin/` (`basalt`, `basalt-bench`, `basalt-device`), `serve/`, `tools/` (what the server imports), `data/`,
 `docs/`, `pyproject.toml` and `uv.lock`, and the licences.
 They hold no CUDA libraries and no Python environment. Needs:
 
@@ -98,8 +96,7 @@ docker run -d --name basalt --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=0 \
 ```
 
 The key is in `secrets/api_key`, readable by uid 1000. The folder is mounted rather than the file, since a runtime may not
-create a file's mount point in a read-only root. `--pids-limit` counts threads, and the CPU expert pool runs one per physical
-core: raise it on a machine with very many cores.
+create a file's mount point in a read-only root. `--pids-limit` counts threads.
 
 Benchmark and quality numbers describe native runs, not the container.
 
@@ -137,41 +134,34 @@ export LD_LIBRARY_PATH="$(dirname "$(ls /usr/lib/wsl/drivers/nv_dispi.inf_amd64_
   [distribution's Linux filesystem](https://learn.microsoft.com/en-us/windows/wsl/filesystems), for example under
   `~/models`. Check free space both inside the distribution and on the Windows drive holding its virtual disk before
   copying. Keep the build and flags fixed and compare cold starts. A warm file cache can hide the difference.
-- WSL2 reports every disk as rotational (`lsblk -d -o NAME,ROTA` shows 1 for SSDs too), so the start-up warning that the n-gram
-  table is on a rotational disk appears there whatever the drive is.
+- WSL2 reports every disk as rotational (`lsblk -d -o NAME,ROTA` shows 1 for SSDs too), so a start-up warning about a rotational disk
+  appears there whatever the drive is.
 - WSL2 [limits page-locked host memory](https://docs.nvidia.com/cuda/wsl-user-guide/index.html#known-limitations-for-linux-cuda-applications)
   (`cudaHostAlloc` and `cudaHostRegister` refusals, with `hv_vmbus: Failed to establish GPADL` in the kernel log), far below
-  the guest's RAM. Basalt falls back to pageable host memory for resident experts and the image encoder's weights; if the GPU
-  sidecar or the default pools hit mapped or pinned allocation errors (such as `verify: mapped staging allocation failed`
+  the guest's RAM. Basalt falls back to pageable host memory for the image encoder's weights; if the default
+  pools hit mapped or pinned allocation errors (such as `verify: mapped staging allocation failed`
   after a failed `cudaHostRegister`), lower `--conversation-cache-mib` / `--checkpoint-pool-mib` (keeping room for at least
-  two checkpoints) or try `--vision cpu` (slower, no weight pinning). Under systemd, make sure `/usr/lib/wsl/lib` is on
+  two checkpoints). Under systemd, make sure `/usr/lib/wsl/lib` is on
   `PATH` so `nvidia-smi` is found.
 
 ## Windows limitations
 
 - Portable host registrations stay within the visible adapters' DXGI non-local allowances, leaving driver headroom.
-  Whole-expert slices retain their own device aliases; the unregistered tail is locked in the working set.
-  Qwen and DeepSeek's resident RAM tiers share CUDA host VMM when supported, with ordinary registration as the fallback.
-  Allocation-backed pins stay in RAM across SLEEP/WAKE; the expert caches can still return their VRAM.
-- The driver charges every GPU allocation and all page-locked RAM to the commit charge (RAM plus page file), so a model
-  with experts in RAM can need more commit than it uses RAM. A load that cannot pin its memory says how much commit was
+  Allocation-backed pins stay in RAM across SLEEP/WAKE.
+- The driver charges every GPU allocation and all page-locked RAM to the commit charge (RAM plus page file), so a start
+  can need more commit than it uses RAM. A load that cannot pin its memory says how much commit was
   free; when that is near zero, a larger page file lets it load. RAM and commit are judged apart: what the engine puts in
-  RAM is sized to fit both (the experts and the host buffers within the free commit charge; those, the reserve and the
+  RAM is sized to fit both (the host buffers within the free commit charge; those, the reserve and the
   OS file cache's share within the free RAM, since the cache takes no commit charge). The start log says `commit charge`
   when that bounds the plan. A low commit charge alone stops neither a load nor a request, since the GPU's memory may be
   what filled it. Below the RAM reserve the engine parks no conversations in RAM and says `commit charge low`. It stops with
   `commit charge used up` only when under 64 MiB are left and Windows refuses to commit more (a system-managed page file
   grows first).
-- A layer split's stage or a tier with peer cards whose RAM tier is sized automatically refills file experts around the
-  file cache, so the cache does not grow into the RAM reserve between requests (NTFS runs those reads one at a time,
-  since the pack is also mapped). A failed direct read falls back to the file cache. With `--resident-budget-gib` the
-  refills stay cached and concurrent: leave room for the file cache when choosing the budget.
 - Large pages need "Lock pages in memory" (Administrators). Without it the engine uses 4 KiB pages and says so at start.
-- No shared arena files and no cgroup limits. `--ple-io direct` reads through the file cache.
+- No shared arena files and no cgroup limits.
 - `basalt serve` runs the Python server as a child.
 - A display-attached GPU can hit the driver's timeout (TDR). Raise `TdrDelay` under `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers`.
-- A card that drives the desktop has VRAM that moves between starts, so greedy output can differ run to run. Pin `expert-cache` and raise
-  `vram-reserve-mib` for reproducible output.
+- A card that drives the desktop has VRAM that moves between starts, so raise `vram-reserve-mib` there.
 - Quality is not measured on Windows, and there are no headline benchmark numbers for it. Report Windows problems as issues labelled `windows`.
 - CI has no card, so it never runs a `gpu`-labelled test and sees none of the ones that fail everywhere. On the Windows-on-Arm machine
   the archive is built for, the CPU suite passes in full, and the GPU suite's failures are these: three tests weigh output against
@@ -221,7 +211,6 @@ On Arm64 the CUDA architecture defaults to 121 and CUDA 13.4 or newer is needed,
 
 The executables land in `bin/` whatever the generator is (a Visual Studio generator would otherwise put them in `bin/Release`, away from `data/`).
 
-`-DBASALT_MODELS` builds some models only, as everywhere ([building](building.md#building-only-some-models)).
 
 If tests fail to create fixtures, point `TEMP` and `TMP` into the build tree. CUDA 13.2+ headers need `/Zc:preprocessor`; the CMakeLists
 passes it to nvcc's host compiler.
@@ -247,7 +236,5 @@ after each header change.
 
 ## Numerics across the two builds
 
-The CPU expert kernels are compiled by MSVC on Windows and GCC on Linux, AVX2 and AVX-512 on x86-64 and NEON on Arm64. On one
-commit, `expert_parity` and `pool_test` give 0 failures on both, and the pool output matches the serial run bit for bit.
-
-Greedy tokens can differ across the builds. One build matches itself run to run, so the difference is the host compiler's CPU expert code. Quality of the Windows build has not been run ([quality](precision/quality-suite.md)).
+The GPU kernels come from the same nvcc device code on both. The CPU reference kernels are compiled by MSVC on Windows and GCC
+on Linux, AVX2 and AVX-512 on x86-64 and NEON on Arm64; no token goes through them. Quality of the Windows build has not been run ([quality](precision/quality-suite.md)).

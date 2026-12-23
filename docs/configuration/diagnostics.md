@@ -38,7 +38,6 @@ credentials and prompt data. Review any backtraces for sensitive values before s
 | `--stop-eos` | CLI | off | Stop at an end-of-turn token. |
 | `--eos-ids` | engine | the pack's | The end-of-turn tokens. |
 | `--image FILE`, `--image-at N`, `--image-pad-id ID` | CLI, serve | | A picture for the one-shot prompt: its embedding block goes before the prompt token at index N (every `--image` needs an `--image-at`; they rise and stay inside the prompt). `--image-pad-id` is the prompt token that stands for a picture's rows (`--serve`; default the pack's). |
-| `--vision-external` | serve | off | The server takes images whose embeddings come from `basalt-vision --model FILE` (the server's `vision` with a GPU number starts it). |
 | `--list-flags` | engine | | Print the flags this build accepts and exit, touching no GPU; the server asks for them to check a config. |
 | `--gpu-plan` | engine | | Print the `--gpu`, `--gpu-mode` and `--gpu-share` choice as JSON, with what the start would place on each card and in RAM ([the memory section](gpus.md#what-fits-the-plans-memory-section)), and exit. |
 | `--plan-reclaim-mib CARD:MIB,..` | engine | none | With `--gpu-plan`: memory per card, in MiB and by `--gpu` number, to count as free on top of what the driver reports, for a start that replaces processes running now (a server it restarts). [GPUs](gpus.md#a-start-that-replaces-a-running-server) |
@@ -55,22 +54,9 @@ credentials and prompt data. Review any backtraces for sensitive values before s
 | `--draft-log FILE` | serve | One line per verify window (width, accepted, time), and a `K` line each time prompt lookup skips the drafter launch (match, proposals, window). |
 | `--reproducible` | serve | Decisions that otherwise follow measured times use fixed costs: the draft policy prices a window by its size's prior shape. Greedy requests replayed one at a time from the same start then repeat their text; concurrent requests repeat only when they are admitted at the same windows. For benchmarks. Config: `"reproducible": true` under `engine`. |
 
-For `--reproducible` replays with a partially resident [adaptive expert tier](adaptive.md), check the expert
-cache slot count in the startup log. With [`--expert-cache auto`](index.md#expert-cache-and-memory), available
-VRAM can change that count between starts. For a fresh-start comparison, choose an explicit count that fits
-both runs and replay the same requests in the same order, one at a time.
-
-Repeating a prompt later in a session can give a different result because earlier requests may have moved
-experts. To exclude adaptive swaps from an identity check, set `--adapt-swaps 0` and, for a peer tier,
-`--peer-adapt-swaps 0`.
-
-On the Qwen4 request decode loop, `--decode-timing` prints `basalt decode timing` and `basalt decode host`.
-The first summarizes verify, commit/emit and drafting; the second breaks out host phases at the loop's timing
-marks. The `profile read` and `draft prof read` marks do little without `--profile`. Adaptive copy-worker
-time overlaps the loop. Swap MiB count submitted expert copies into devices that run layers (including
-promotions from peers) and evictions back to RAM, not refills of the peer cache. Batch slot reports use
-shared verify timings and the engine's adaptive totals while the slot was active. These may include
-other slots' work and must not be summed across slots.
+`--decode-timing` prints `basalt decode timing` and `basalt decode host`. The first summarizes verify, commit/emit and
+drafting; the second breaks out host phases at the loop's timing marks. Batch slot reports use shared verify timings and must
+not be summed across slots.
 
 Each request pass also prints `basalt serve: to the first token`, ahead of its `prompt` line: the time from the
 engine taking the request to the first token it writes, from the request's own loop or the batch slot it moves to.
@@ -105,20 +91,12 @@ With `--decode-timing`, each new image encode reports its grid, row count and el
 A prompt part containing media reports media rows, total tokens and wall time for the whole part,
 including text and any interleaved work. Reusing cached embeddings skips the encode.
 
-## Experts and n-gram table
+## Expert flags without effect
 
 <!-- flag rows: engine -->
 | Flag | Binary | Default | What it does |
 |---|---|---|---|
 | `--diag-tier-ram N`, `--diag-tier-vram N` | CLI, serve | off | No effect on Muse Glimmer, which has no experts. |
-
-### CPU expert pool measurements
-
-On a hybrid CPU, look in the engine log for `expert pool: comparing`. The comparison counts
-CPU decode batches that have work. A generated token can account for several batches or none.
-The final `active workers` line names the chosen count. If the pool shuts down early, the log
-gives the batch count reached. Qwen4's `pool_workers` in the startup information counts created
-threads and stays the same when the comparison parks some of them.
 
 ## Quality suite, KLD gate and bench
 
@@ -167,18 +145,6 @@ To inspect the engine command before a run, use `bin/basalt-bench --config basal
 - `spec_log=1`: with `--draft-log`, also write each row's target distribution.
 - `host_ev=1`: print GPU time per window's verify, commit and draft, and the idle gap.
 
-## `basalt-plan`
-
-`bin/basalt-plan` (built with the `qwen4exp` model) prints how the expert tier is sized: the slots the VRAM holds after the fixed costs. It starts no engine.
-
-| Option | Default | What it does |
-| --- | --- | --- |
-| `--max-context N` | the engine's | Context to plan for. |
-| `--vram BYTES` | the free VRAM | VRAM to plan within. |
-| `--dense B`, `--embd B`, `--workspace B` | the model's | Bytes of dense weights, embedding and workspace. |
-| `--state B` | the geometry's own recurrent state and convolution history | Bytes of non-evictable state. |
-| `--pool B` | the budget after the fixed costs | Set the expert budget directly. |
-
 ## Console colors
 
 On a terminal, the [server log](../running.md#the-console-log) highlights loading, prompt reading and generation.
@@ -191,12 +157,8 @@ Pass `--log-colors {auto,on,off}` (CLI or config) or set `BASALT_LOG_COLORS` (`a
 | Variable | What it does |
 | --- | --- |
 | `CUDA_VISIBLE_DEVICES` | Narrows the cards the engine sees; `gpu` numbers count within its list ([GPUs](gpus.md)). |
-| `CUBLAS_WORKSPACE_CONFIG` | When unset, adapters that supply their own cuBLAS workspaces (currently `qwen4exp`) set `:16:8` for the default pool. An explicit value takes precedence; other adapters leave it unchanged. |
 | `NO_COLOR` | Set to any nonempty value (such as `1`) to disable [console colors](#console-colors) in the server when using `auto` mode. |
 | `BASALT_LOG_COLORS` | [Console color](#console-colors) mode when `--log-colors` is not passed: `auto` (default, also when unset or empty), `on`, or `off`. Any other nonempty value fails at startup when selected. |
-| `BASALT_I8_RASTER` | The int8 prompt GEMM's raster group in token tiles: `0` tokens fastest, N that many tiles a group. Unset: tokens fastest below 64 MB of L2, 4 tiles above. |
-| `BASALT_QSA_UNION_CAP` | Qwen4-35B-A3B and Flash-Next prompt reads: cap of the sparse-attention union kernel in blocks, 1 up to its limit. For sweeps; the output is deterministic for a cap. |
-| `BASALT_QSA_DUMP` | Path: append each prompt chunk's sparse-attention selection to this file, to compare with another implementation. |
 | `BASALT_EXP_DRAFT_COST` | `1`: batch rounds price their draft rows in the draft cost model. An experiment switch. |
 
 Build-time variables (`BASALT_MODELS` and the other CMake options) are in [building](../building.md).

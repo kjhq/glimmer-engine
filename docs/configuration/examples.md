@@ -2,36 +2,34 @@
 
 Start with `bin/basalt serve --config basalt_config.json`. Model paths are relative to the file. Settings: [configuration](index.md).
 
-## One GPU (32 GB) and RAM
+## One GPU (32 GB)
 
 ```json
 {
   "version": 2,
   "models": [{ "model": "model.basalt", "gpu": "0", "max-context": 262144, "kv": "int8" }],
-  "engine": { "resident-experts": true, "vram-reserve-mib": 700 },
+  "engine": { "vram-reserve-mib": 700 },
   "server": { "host": "127.0.0.1", "port": 8080 }
 }
 ```
 
-## A GPU and a smaller second card (peer expert tier)
+## Two GPUs, one model
 
-Like the first, with `"gpu": "0,1"`, `"gpu-mode": "peer"` and `"vision": 1`, which runs the image encoder on the second card too.
+Like the first, with `"gpu": "0,1"` and `"gpu-mode": "split"`: the layers are divided between the cards, for a context one card
+does not hold ([GPUs](gpus.md#split-mode)).
 
-## Inkling 2 Mini on one card
+## Two GPUs, more requests
 
-The whole model sits on the card; the context takes what the weights leave ([guide](../models/inkling2.md#memory)).
+Like the first, with `"gpu": "0,1"` and `"gpu-mode": "pool"`: each card holds the whole model and serves its own requests
+([request pooling](gpus.md#request-pooling)).
 
-```json
-{
-  "version": 2,
-  "models": [{ "model": "Inkling-2-Mini-NVFP4-MX8.basalt", "gpu": "0", "max-context": 262144, "vision": "dynamic" }],
-  "server": { "host": "127.0.0.1", "port": 8080 }
-}
-```
+## Images and video
+
+Like the first, with `"vision": "dynamic"` in the model entry.
 
 ## A low-VRAM card
 
-Like the first, with `"max-context": 65536`, `"kv": "nvfp4"` and `"vram-reserve-mib": 1024`.
+Like the first, with a smaller pack ([STQ packs](../models/museglimmer.md#stq-packs)), `"max-context": 65536`, `"kv": "int8"` and
+`"vram-reserve-mib": 300`.
 
-Several models: [models and the router](models.md). `"relaxed-drafting": 0.5` in an entry trades exactness under sampling for speed
-([precision](../precision/qwen38-flash-next.md#relaxed-drafting)).
+Several models: [models and the router](models.md).
