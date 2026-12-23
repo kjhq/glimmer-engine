@@ -1,12 +1,9 @@
 // include/basalt/kernels/cpu/native_expert.hpp - one routed expert in its GGUF form on the CPU.
 //
-// The IQ2_XS / IQ3_XXS model files keep their experts in i-quant formats (IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS,
-// IQ3_S gate/up; Q2_0 or IQ4_NL down) whose values cannot be re-expressed in the Q2_0 pack form.  A native expert
-// blob is the three GGUF slices back to back, [gate rows | up rows | down rows], and the arithmetic is ggml's
-// own (`ggml_get_type_traits_cpu`, extracted in src/kernels/cpu/ggml): the activation is quantized with the weight type's `vec_dot_type` and each row
-// is one `vec_dot`, exactly what llama.cpp's CPU backend computes for the same tensor.  The EXL3 types (exl3_cpu.hpp, 160 + 2 K)
-// transform their input per expert and per matrix, so their "quantized" activation is the token's floats as they are
-// (`kNativeActF32`) and the kernels do the rest; their rows come in blocks of 128.
+// The reference arithmetic of the EXL3 (exl3_cpu.hpp, 160 + 2 K) and STQ PAIR1 rows, which the GPU kernels are checked
+// against.  A blob is the three slices back to back, [gate rows | up rows | down rows].  These types transform their input
+// per matrix, so their "quantized" activation is the token's floats as they are (`kNativeActF32`) and the kernels do the
+// rest; their rows come in blocks of 128.
 #pragma once
 
 #include "basalt/ggml/ggml.h"
@@ -17,12 +14,9 @@
 
 namespace basalt::kernels::cpu {
 
-/// Bytes of the largest quantized activation any native layer uses (5120 values as Q8_K: 20 x 292).  An EXL3 layer's
-/// activation is n_embd floats and can be larger: size a per-token row with `native_act_stride()`.
-inline constexpr size_t kNativeActBytes = 6144;
 /// The widest expert intermediate a native layer may have (the float buffers between gate/up and down).
 inline constexpr int kNativeMaxFF = 4096;
-/// Bytes of the largest down activation (kNativeMaxFF values as float for STQ/EXL3, or Q8_K / Q8_0).
+/// Bytes of the largest down activation (kNativeMaxFF values as float).
 inline constexpr size_t kNativeHBytes = 4 * (size_t) kNativeMaxFF;
 /// `NativeFmt::gu_act` / `d_act` of a layer whose activation is the floats themselves (ggml F32).
 inline constexpr int kNativeActF32 = 0;
@@ -56,17 +50,9 @@ struct NativeFmt {
 };
 
 /// Fills `f` for a layer (`swiglu_limit`: the model's SwiGLU limit, 0 for none; `up_type`: the up rows' type, -1 for
-/// gu_type's); false (with a reason) when there is no dot product for a type or gate and up need different activations.
+/// gu_type's); false (with a reason) when a type has no reference rows here or gate and up need different activations.
 bool native_fmt(int gu_type, int d_type, int64_t n_embd, int64_t n_ff, NativeFmt& f, std::string& err,
                 float swiglu_limit = 0.f, int up_type = -1);
-
-/// `f` (from native_fmt) as a gateless expert: n_ff up rows at the blob's start, then the down rows; h = relu(cap tanh(u /
-/// cap))^2.
-void native_fmt_gateless(NativeFmt& f, float cap);
-
-/// The bytes between two tokens' activations where the loaded expert layout (expert_layout.hpp) decides them: kNativeActBytes,
-/// or the widest `act_bytes` of the layout's layers when that is more (EXL3), rounded up to 64.  Valid once the layout is loaded.
-size_t native_act_stride();
 
 /// x (n_embd floats) -> the gate/up activation (act_bytes).
 void native_quant_act(const NativeFmt& f, const float* x, void* dst);

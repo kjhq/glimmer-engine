@@ -9,7 +9,8 @@
 // accumulates the same 4-quarter int32 sums (8 products/lane, strictly overflow-free) and reduces them in identical
 // order before fma(s, d[b] / 4096, acc), making all CPU ISAs bit-exact with one another.
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
-#include "basalt/kernels/cpu/expert_layout.hpp"
+#include "basalt/kernels/cpu/cpu_probe.hpp"
+#include "basalt/kernels/cpu/native_expert.hpp"
 #include "basalt/kernels/cpu/swiglu.hpp"
 #include "basalt/kernels/f16_bits.hpp"
 #include "basalt/log.hpp"

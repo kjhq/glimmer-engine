@@ -15,7 +15,7 @@
 // pool's entry points; native_fmt's refusals.
 // (e) the per-row bound catches one wrong row; every q at +-32767 and tiles at both byte-sum extremes, one and two tokens.
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
-#include "basalt/kernels/cpu/expert_layout.hpp"
+#include "basalt/kernels/cpu/cpu_probe.hpp"
 #include "basalt/kernels/cpu/native_expert.hpp"
 #include "basalt/kernels/f16_bits.hpp"
 #include "exl3_reference.hpp"
@@ -171,7 +171,7 @@ int parity(int k2) {
     }
     // the pool's entry points take the same path
     {
-        std::vector<std::vector<uint8_t>> act(NT, std::vector<uint8_t>(std::max(cpu::kNativeActBytes, f.act_bytes))),
+        std::vector<std::vector<uint8_t>> act(NT, std::vector<uint8_t>(f.act_bytes)),
             hq(NT, std::vector<uint8_t>(cpu::kNativeHBytes));
         std::vector<std::vector<float>> ff(NT, std::vector<float>((size_t) FF));
         const void* a[NT];
@@ -297,7 +297,7 @@ int wide_group_checks() {
     random_blob(f, blob.data(), rng);
     std::vector<float> x, ff((size_t) nt * FF), got((size_t) nt * H), alone;
     inputs(x, nt, rng);
-    const size_t stride = std::max(cpu::kNativeActBytes, f.act_bytes);   // EXL3 activations are floats: wider than the quantized ones
+    const size_t stride = f.act_bytes;   // EXL3 activations are floats
     std::vector<uint8_t> act((size_t) nt * stride), hq((size_t) nt * cpu::kNativeHBytes);
     const void* a[nt];
     const void* hp[nt];

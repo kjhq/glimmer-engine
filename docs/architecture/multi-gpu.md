@@ -38,7 +38,7 @@ start before any load. `choose_gpus` checks the cards and `check_gpu_modes` the 
 ```
 gpu "auto": expected a card number like 0, a list like 0,1 (the first is the main card), or all
 gpu 0,1: GPU 0 is listed twice
-gpu-mode "auto": expected peer, split or tensor
+gpu-mode "auto": expected split
 gpu-mode peer: gpu names one card (gpu "0"); a mode needs two or more
 gpu-share: gpu names one card (gpu "0"); shares need two or more
 gpu-mode split: Hy4-flash does not run it; it runs peer

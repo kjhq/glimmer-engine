@@ -6,10 +6,8 @@
 
 namespace basalt::program::generate {
 
-/// The request a session model's start is handed for the flags `o` (its paths are o.native_shards): false with `err`
-/// when a profile the engine ships for this pack is missing.
-bool load_request(const basalt::program::CommonOptions& o, const basalt::core::ModelFile& model_file,
-                  const basalt::model::ModelAdapter& adapter, basalt::model::LoadRequest& lreq, std::string& err);
+/// The request a session model's start is handed for the flags `o` (its paths are o.native_shards).
+basalt::model::LoadRequest load_request(const basalt::program::CommonOptions& o);
 
 /// --gpu-plan's "memory" value: the start's dry run on the cards in o.gpus (each read for its free memory here).
 std::string memory_plan_json(basalt::program::CommonOptions& o, const basalt::model::ModelAdapter& adapter);

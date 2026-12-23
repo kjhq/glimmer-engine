@@ -13,10 +13,8 @@
 #
 # The tree inside the image is a release archive's, with the venv already
 # installed: bin/, serve/, tools/, data/ and .venv/ under one top directory. A
-# binary finds its install root as the directory above itself, and reads the
-# expert profiles from <install root>/data/profiles, execs the python of
-# <install root>/.venv for `basalt serve` and looks for the basalt-vision
-# sidecar beside itself. The top directory is the same fixed path in both stages
+# binary finds its install root as the directory above itself and execs the
+# python of <install root>/.venv for `basalt serve`. The top directory is the same fixed path in both stages
 # because the venv's own scripts name it absolutely.
 #
 # The server runs as the unprivileged user basalt (uid and gid 1000) and writes
@@ -36,10 +34,6 @@ ARG CUDA_TAG=13.4.3
 # ------------------------------------------------------------------ build stage
 FROM nvcr.io/nvidia/cuda:${CUDA_TAG}-devel-ubuntu24.04 AS builder
 
-# Models built into the image (cmake -DBASALT_MODELS): "all" builds every model; a semicolon list of
-# architecture ids from BASALT_BUILTIN_MODELS (see cmake/models.cmake) builds only those, for hosts that serve a subset.
-ARG BASALT_MODELS=all
-
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates cmake git python3 \
@@ -52,7 +46,7 @@ COPY . /opt/basalt/
 # same path: never on a Python uv would download into the builder's home, which the final stage does not copy.
 # COPY preserves checkout modes. Keep the shipped sources readable by the runtime user even with umask 077.
 RUN chmod -R a+rX,go-w serve tools data pyproject.toml uv.lock LICENSE THIRD_PARTY_LICENSES \
-    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS="${BASALT_MODELS}" \
+    && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     && UV_PYTHON=/usr/bin/python3 UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never \
        cmake --build build -j"$(nproc)"
 

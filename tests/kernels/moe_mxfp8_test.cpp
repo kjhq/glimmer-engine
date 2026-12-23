@@ -2,7 +2,7 @@
 // Mini expert shapes (E=2304, F=1152), the MXFP4-weight product (W4A8) against the same reference over its E2M1 codes,
 // and --bench TOP/s (the MXFP4 product at Mistral 5 Nano's expert shapes too). Exit 77 without a GPU.
 #include "basalt/prefill/moe_mxfp8.hpp"
-#include "../../src/kernels/cpu/sectors/planes.hpp"
+#include "mxfp4_sectors.hpp"
 #define GGML_COMMON_DECL_CPP
 #include "basalt/ggml/ggml_common.h"
 

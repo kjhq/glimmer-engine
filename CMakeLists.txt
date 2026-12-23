@@ -30,8 +30,8 @@ option(BUILD_TESTING "Build the tests and parity programs" OFF)
 option(BASALT_BUILD_BENCH "Build microbenchmark executables when BUILD_TESTING is ON" OFF)
 # Covers the project's own C++ and CUDA sources only; off by default so a newer compiler's new warning cannot break a user build.
 option(WERROR "Treat compiler warnings as errors" OFF)
-# Optional peer architectures: building the peer-tier kernels for sm_89 (Ada) in addition to sm_120
-# allows a non-Blackwell card to serve as the expert tier, but adds build time.
+# Optional second-card architectures: the row kernels built for sm_89 (Ada) or sm_86 / sm_80 (Ampere) in addition to
+# sm_120, at the cost of build time.
 option(PEER_ADA "Compile peer kernels for sm_89 (Ada) in addition to sm_120" OFF)
 option(PEER_AMPERE "Compile peer kernels for sm_86 and sm_80 (Ampere) in addition to sm_120" OFF)
 option(BASALT_NVTX "NVTX ranges and marks in domain basalt (header-only, no cost without a tool attached)" ON)
@@ -78,8 +78,8 @@ endif()
 # for the host-side programs that call it themselves
 find_package(CUDAToolkit REQUIRED)
 # Main kernels (NVFP4 tensor cores, TMA, Blackwell instructions) compile for sm_120 only.
-# When PEER_ADA or PEER_AMPERE is enabled, peer kernels (Q8_1/Q2_0 expert rows, standard CUDA) additionally
-# compile for sm_89 (Ada) or sm_86 / sm_80 (Ampere) so a non-Blackwell card can serve as the expert tier.
+# When PEER_ADA or PEER_AMPERE is enabled, the standard-CUDA row kernels additionally compile for sm_89 (Ada) or
+# sm_86 / sm_80 (Ampere).
 # cmake/target_arch.cmake has checked CMAKE_CUDA_ARCHITECTURES: one capability, 12.0 or 12.1 (BASALT_CUDA_CC).
 message(STATUS "basalt: CUDA arch ${CMAKE_CUDA_ARCHITECTURES}")
 # The CUDA runtime is linked statically everywhere (CUDA code takes it so by default, CMAKE_CUDA_RUNTIME_LIBRARY), so a
@@ -114,12 +114,12 @@ endif()
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/cuda_host_flags.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/host_tuning.cmake)
 
-# The `warnings` and `platform` targets, one file shared with the standalone `tools/vision` configuration.
+# The `warnings` and `platform` targets.
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/platform.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/cublas.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/python_env.cmake)
 
-# BASALT_MODELS: which models this build contains (all by default).
+# BASALT_MODELS: the model this build contains.
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/models.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/flag_table.cmake)
 
@@ -147,8 +147,6 @@ endfunction()
 # without it a file compiles down its no-VNNI path and runs slower than the same build on Linux. __BMI2__ is left
 # alone because -mavx2 and -mavx512* do not enable BMI2 either, so that branch is out on both platforms.
 if(MSVC)
-  # /arch:AVX512 also permits conflict detection instructions in the dispatched objects.
-  set_property(SOURCE src/kernels/cpu/expert_layout.cpp APPEND PROPERTY COMPILE_DEFINITIONS BASALT_REQUIRE_AVX512CD)
   set(_isa_avx512_flags "/arch:AVX512;-D__F16C__=1;-D__AVX512VNNI__=1;-D__AVX512VBMI__=1")
   set(_isa_avx512_novbmi_flags "/arch:AVX512;-D__F16C__=1;-D__AVX512VNNI__=1")
   set(_isa_avx2_flags "/arch:AVX2;-D__F16C__=1")

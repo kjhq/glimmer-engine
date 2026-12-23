@@ -12,7 +12,8 @@
 //   y       = H (inner) * svh, in float
 // The weight is the codebook's affine form before its rounding to fp16 (within 2^-10 of the fp16 value).
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
-#include "basalt/kernels/cpu/expert_layout.hpp"
+#include "basalt/kernels/cpu/cpu_probe.hpp"
+#include "basalt/kernels/cpu/native_expert.hpp"
 #include "basalt/kernels/cpu/swiglu.hpp"
 #include "basalt/kernels/f16_bits.hpp"
 #include "basalt/log.hpp"

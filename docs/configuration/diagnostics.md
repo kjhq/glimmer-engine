@@ -34,7 +34,7 @@ credentials and prompt data. Review any backtraces for sensitive values before s
 | `--tokens`, `--tokens-file` | CLI | required | The prompt as token ids. |
 | `--max-new` | CLI | 16 | Tokens to generate. |
 | `--greedy` | CLI | on | Argmax decoding. |
-| `--seed` | CLI | | Sample with this seed under `--top-k` 20, `--top-p` 0.95, `--temperature` 1.0; the same seed gives the same text on every model, and `--temperature 0` stays greedy. |
+| `--seed` | CLI | | Sample with this seed under `--top-k` 20, `--top-p` 0.95, `--temperature` 1.0; the same seed gives the same text, and `--temperature 0` stays greedy. |
 | `--stop-eos` | CLI | off | Stop at an end-of-turn token. |
 | `--eos-ids` | engine | the pack's | The end-of-turn tokens. |
 | `--image FILE`, `--image-at N`, `--image-pad-id ID` | CLI, serve | | A picture for the one-shot prompt: its embedding block goes before the prompt token at index N (every `--image` needs an `--image-at`; they rise and stay inside the prompt). `--image-pad-id` is the prompt token that stands for a picture's rows (`--serve`; default the pack's). |
@@ -48,22 +48,12 @@ credentials and prompt data. Review any backtraces for sensitive values before s
 <!-- flag rows: engine -->
 | Flag | Binary | What it does |
 |---|---|---|
-| `--stats` | CLI | Per-token wall time, host phases and the pool's breakdown. |
-| `--no-pool` | CLI | Skip the CPU expert pool: the GPU-only floor. |
-| `--no-capture` | CLI | Run layers directly, not as graphs. Needs `--no-pool`. |
-| `--stage-timing` | CLI | Per-stage shares by kernel count. Needs `--no-capture`. |
-| `--graph-only` | CLI | Time the per-layer `pre` graphs only. |
-| `--gpu-only-full` | CLI | Replay every graph and the head, no pool: the per-token GPU floor. Not with `gpu-mode split`. |
-| `--gpu-stages` | CLI | Time each layer's three graphs, print, exit. Not with `gpu-mode split`. |
-| `--profile` | serve | GPU stage times per request. Not for A/B timing. |
-| `--wait-stats` | serve | Host wait times in the decode loop. |
 | `--gap-warnings [N\|all]` (or `=N\|all`) | serve | A warning line per decode gap over N ms (default 50), naming its cause; `all` drops the per-slot limit; at most 1000 lines an hour, then one capped line. `basalt serve --debug` turns it on. |
 | `--trace-ring[=S]` | serve | Flight recorder: keeps the last S s of trace events in RAM (default 10, at most 60), dumped to a JSON file by `POST /v1/trace`; the dumps open in [ui.perfetto.dev](https://ui.perfetto.dev). `basalt serve --debug` turns it on. |
 | `--trace-dir DIR` | serve | Where the trace dumps go (default `basalt-traces`). |
 | `--trace-gap-ms MS` | serve | A decode gap of MS ms or more dumps the flight recorder on its own too, at most once a minute. |
-| `--decode-timing` | serve | Qwen4: decode windows, host phases, adaptive swap bytes and the time to the first token by phase. |
 | `--draft-log FILE` | serve | One line per verify window (width, accepted, time), and a `K` line each time prompt lookup skips the drafter launch (match, proposals, window). |
-| `--reproducible` | serve | Decisions that otherwise follow measured times use fixed costs: the draft policy prices a window by its size's prior shape, batch rounds take their fixed rules, the adaptive tier takes each step at a fixed round (waiting for its copies), the prompt split keeps its first cut, and the expert split plans with the link rate the driver reports (generation and width, not probed) and the pool's prior cost. Greedy requests replayed one at a time from the same start then repeat their text and expert placement; concurrent requests repeat only when they are admitted at the same windows. The elastic KV plans its expert-cache cuts from the free VRAM after startup checkpoint reservation (rounded to 32 MiB). If that query fails, it uses live room; otherwise only live room more than 256 MiB below the plan overrides it. Both fallbacks warn. It changes which path computes an expert (GPU or CPU), not the arithmetic of either. `qwen4exp` packs (Flash-Next, Qwen4-MoE) have all of these; other models the draft policy, and the batch rounds where the model measures them (DeepSeek V4.1, Mistral 5). For benchmarks; against `--diag-tier-frozen`: [placement](placement.md). Config: `"reproducible": true` under `engine`. |
+| `--reproducible` | serve | Decisions that otherwise follow measured times use fixed costs: the draft policy prices a window by its size's prior shape. Greedy requests replayed one at a time from the same start then repeat their text; concurrent requests repeat only when they are admitted at the same windows. For benchmarks. Config: `"reproducible": true` under `engine`. |
 
 For `--reproducible` replays with a partially resident [adaptive expert tier](adaptive.md), check the expert
 cache slot count in the startup log. With [`--expert-cache auto`](index.md#expert-cache-and-memory), available
@@ -103,27 +93,13 @@ line gives actual reuse, which can still include a shorter shared prefix. The ch
 <!-- flag rows: engine -->
 | Flag | Binary | What it does |
 |---|---|---|
-| `--dump-residual`, `--dump-mixed`, `--dump-final-r` | CLI | Write residual or head inputs as f32, for bisecting. |
-| `--dump-routing` | CLI | Routed expert ids and weights per layer and position. |
-| `--spec-oracle FILE` | CLI | With `--spec N` on a pack without a drafter: draft from an expected continuation. The verify exactness test. |
-| `--prefill-until P` | CLI | Batch the first P prompt positions; run the rest teacher-forced. |
-| `--spec-corrupt N` | CLI | Replace every Nth draft with a wrong token, to test rejection. |
-| `--diag-batch-check` | CLI | With N sessions (2 or more: `--max-running N`) and a prompt: every session's windows alone from a fresh start against the same windows in company from a fresh start, bitwise. A control pass then runs the company pass again and must match it ([batched decoding](../architecture/batching.md)). On Qwen4-35B-A3B with a two-card split and the pipeline on, two more passes run. The staged pass must match the company pass bitwise. The overlapped pass must match each session's window run alone (measured on Qwen4-35B-A3B only). |
+| `--diag-batch-check` | CLI | With N sessions (2 or more: `--max-running N`) and a prompt: every session's windows alone from a fresh start against the same windows in company from a fresh start, bitwise. A control pass then runs the company pass again and must match it ([batched decoding](../architecture/batching.md)). |
 | `--diag-gpu-check` | CLI | With `--tokens-file`, `--max-new N` and two or more cards: the prompt and N greedy steps, each step's logits recorded (`--diag-gpu-trace FILE`) or compared with a reference run's (`--diag-gpu-ref FILE`, which feeds the reference's picks so every step sees the same context): bitwise steps, greedy identity, KLD (mean and worst step), top-1 ([several GPUs](../architecture/multi-gpu.md)). |
-| `--diag-gpu-cut L` | CLI, serve | With `gpu-mode split`: the first layer of the second card, in place of the cut the shares make. One flag for every model. |
-| `--diag-gpu-same` | serve | Flash-Next with `gpu-mode split` and `--diag-gpu-cut L`: both stages of the split on GPU 0, the split's reference. |
-| `--diag-main-card-bits` | CLI, serve | Flash-Next: the other cards' stages run the main card's cuBLAS algorithms and plan by its SM count, so a peer's prompt stages and a split are bitwise against the main card (and `--diag-gpu-same`). A normal run lets each card use its own, which costs nothing and keeps the BF16 KLD level; the flag costs a little prefill speed. |
-| `--diag-fixed-experts` | CLI, serve | Flash-Next: a prompt's experts all run on the GPU and a window's verifiers see none in VRAM, so the CPU pool computes every window row; two placements of the same experts (a split and its `--diag-gpu-same` reference) then compute the same rows. |
-| `--diag-dump DIR` | CLI | DeepSeek and Inkling 2 Mini: write the drafter's block dumps into DIR (Inkling 2 Mini: `dspark.bin`, the screened picks against the exact head's). |
+| `--diag-gpu-cut L` | CLI, serve | With `gpu-mode split`: the first layer of the second card, in place of the cut the shares make. |
+| `--diag-gpu-same` | serve | With `gpu-mode split` and `--diag-gpu-cut L`: every part of the split on GPU 0, the split's reference. |
 | `--diag-logits FILE` | CLI | Write each decoded row's logits (f32) to FILE: the prompt's last token and, with `--diag-serial-prompt`, every prompt token; with more than one row a window, no drafting. |
 | `--diag-serial-prompt` | CLI | Run the prompt one token a step through the decode path. |
-| `--diag-rows N` | CLI | Hy4-flash and ERNIE-5.5-Flash: read the prompt in windows of exactly N rows. |
-| `--diag-tree-verify` | CLI | Qwen3.8-27B: also run each plain verify window as a chain-shaped tree window and compare the two. |
-| `--diag-teacher` | CLI | DeepSeek with `--spec-oracle`: teacher-forces the file's tokens and counts differing picks. |
-| `--diag-tensor-link host\|p2p` | CLI, serve | With `gpu-mode tensor`: the link the two cards' all-reduces and logit hand-off use. `p2p` writes into the other card's memory (and fails if CUDA reports no peer access); `host` goes through pinned host memory, which every pair of cards has. For comparing the two on one box. |
-| `--diag-tier-frozen` | CLI, serve | Expert tier: no bus fetches of missed experts and no promotions, so the tier's placement is not moved by those two paths after load (the start, SSD reads, prompt staging and, on some models, KV growth are separate). A repeatability knob for reproducing or bisecting a run, not a way to fit more or go faster. DeepSeek, ERNIE-5.5, Gemma 4, GLM-5.3-Flash, Hy4-flash and Mistral 5 read it; Flash-Next and Qwen4-35B-A3B do not (`--adapt-swaps 0` stops their swaps). Against `--reproducible`: [placement](placement.md). |
-| `--diag-drafter-gpu DEV` | CLI, serve | DeepSeek: the card the drafter runs on. |
-| `--force-zero-doorbell` | serve | Scheduling test on a card that cannot hold every expert. The output is wrong by design. |
+| `--diag-tier-frozen` | CLI, serve | No effect on Muse Glimmer, which has no experts. |
 
 With `--decode-timing`, each new image encode reports its grid, row count and elapsed time.
 A prompt part containing media reports media rows, total tokens and wall time for the whole part,
@@ -134,8 +110,7 @@ including text and any interleaved work. Reusing cached embeddings skips the enc
 <!-- flag rows: engine -->
 | Flag | Binary | Default | What it does |
 |---|---|---|---|
-| `--ple-delay-us U` | engine | 0 | Fault injection: each n-gram row read completes no earlier than U microseconds. Settings of the table's reads (`ple-io`, `ple-row-cache`, `ple-inflight`) are in [configuration](index.md#expert-cache-and-memory). |
-| `--diag-tier-ram N`, `--diag-tier-vram N` | CLI, serve | off | Hold N experts per layer in the RAM tier, and at most N per layer in the VRAM tier, whatever fits. For reproducing and bisecting placements. Read by the models that read `--diag-tier-frozen`. |
+| `--diag-tier-ram N`, `--diag-tier-vram N` | CLI, serve | off | No effect on Muse Glimmer, which has no experts. |
 
 ### CPU expert pool measurements
 

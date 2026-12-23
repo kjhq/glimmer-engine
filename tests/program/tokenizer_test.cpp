@@ -9,29 +9,19 @@
 #include <sstream>
 #include <string>
 
-#include "basalt/program/glm_forms.hpp"
 #include "basalt/program/json_scan.hpp"
 #include "basalt/program/tokenizer.hpp"
 #include "pretok_cased.hpp"
 #include "unicode_flags.hpp"
 
-// The Qwen pre-tokenizer is shared (the tokenizer library); the others belong to the models this build contains.
-#ifdef BASALT_MODEL_DEEPSEEK41
-#include "models/deepseek41/adapter.hpp"
-#endif
-namespace basalt::program::tokenizer { void pretok_qwen35(const char* text, size_t size, std::vector<size_t>& ends); }
-
 using basalt::program::Tokenizer;
 
 namespace {
 using PreTok = void (*)(const char*, size_t, std::vector<size_t>&);
-#ifdef BASALT_MODEL_DEEPSEEK41
-constexpr PreTok kJoyai = basalt::models::deepseek41::pretok_joyai;
-#else
-constexpr PreTok kJoyai = nullptr;
-#endif
-constexpr PreTok kQwen35 = basalt::program::tokenizer::pretok_qwen35;
-constexpr PreTok kGlm4 = basalt::program::tokenizer::pretok_glm4;
+// Muse Glimmer's pre-tokenizer (src/models/museglimmer/adapter.cpp)
+constexpr PreTok kCased = [](const char* text, size_t size, std::vector<size_t>& ends) {
+    basalt::program::tokenizer::pretok_cased(text, size, ends, {true, false});
+};
 }  // namespace
 
 namespace {
@@ -82,7 +72,7 @@ void synthetic() {
     merges = "b c\na b\nab c\na a\naa a";   // ranks: bc 0, ab 1, abc 2, aa 3, aaa 4
     Tokenizer t;
     std::string err;
-    t.set_pretokenize(kQwen35);
+    t.set_pretokenize(kCased);
     CHECK(t.load(vocab, merges, types, err));
     CHECK(t.whole_id("7") == '7');
     CHECK(t.whole_id("") == -1 && t.whole_id("ab") == -1);
@@ -127,7 +117,7 @@ void synthetic() {
     // An ignored control literal still consumes its overlapping user literal when controls are enabled.
     {
         Tokenizer overlap;
-        overlap.set_pretokenize(kQwen35);
+        overlap.set_pretokenize(kCased);
         CHECK(overlap.load(R"({"!":0,"<":1,"x":2,">":3,"!<x>":4,"<x>":5})", "", "[1,1,1,1,3,4]", err));
         CHECK(overlap.encode("!<x><x>", true, {{0, 1}}, {}, ids, err));
         CHECK((ids == std::vector<int32_t>{0, 1, 2, 3, 5}));
@@ -169,7 +159,7 @@ void synthetic() {
     CHECK(t.encode("abcabc abcabc", false, {}, {}, ids, err));
     // ignore_merges: a piece that is an entry is that token (abc, which the merges build as a, bc); others still merge
     Tokenizer whole;
-    whole.set_pretokenize(kQwen35);
+    whole.set_pretokenize(kCased);
     whole.set_ignore_merges(true);
     CHECK(whole.load(vocab, merges, types, err));
     CHECK(whole.whole_id("abc") == 257);
@@ -183,31 +173,12 @@ void synthetic() {
     CHECK(!t.load("{\"a\":1", "", "[]", bad));
     // a merges.txt saved with CRLF line ends reads like the LF one
     Tokenizer crlf;
-    crlf.set_pretokenize(kQwen35);
+    crlf.set_pretokenize(kCased);
     CHECK(crlf.load(vocab, "b c\r\na b\r\nab c\r\na a\r\naa a\r\n", types, err));
     CHECK(crlf.encode("abc", false, {}, {}, ids, err));
     CHECK((ids == std::vector<int32_t>{'a', 258}));
     CHECK(crlf.encode("aaa", false, {}, {}, ids, err));
     CHECK((ids == std::vector<int32_t>{260}));
-
-    // qwen35 pre-tokenizer edge cases: contractions, numbers, punctuation + CRLF, whitespace lookahead, Unicode, invalid UTF-8
-    auto pieces = [](std::string_view s) {
-        std::vector<size_t> ends;
-        basalt::program::tokenizer::pretok_qwen35(s.data(), s.size(), ends);
-        std::vector<std::string> out;
-        size_t start = 0;
-        for (size_t e : ends) { out.emplace_back(s.substr(start, e - start)); start = e; }
-        return out;
-    };
-    CHECK((pieces("it's YOU'RE 'll 'VE 'D") == std::vector<std::string>{"it", "'s", " YOU", "'RE", " '", "ll", " '", "VE", " '", "D"}));
-    CHECK((pieces("a   b  ") == std::vector<std::string>{"a", "  ", " b", "  "}));
-    CHECK((pieces(" ") == std::vector<std::string>{" "}));
-    CHECK((pieces(" !!\r\n12") == std::vector<std::string>{" !!\r\n", "1", "2"}));
-    CHECK((pieces(" \t\r\n  x") == std::vector<std::string>{" \t\r\n", " ", " x"}));
-    CHECK((pieces("caf\xC3\xA9 \xE4\xB8\xAD\xE6\x96\x87\xE3\x80\x80\xE3\x80\x80x") ==
-           std::vector<std::string>{"caf\xC3\xA9", " \xE4\xB8\xAD\xE6\x96\x87", "\xE3\x80\x80", "\xE3\x80\x80x"}));
-    CHECK((pieces("\xFF\xFE" "abc") == std::vector<std::string>{"\xFF\xFE", "abc"}));
-    CHECK((pieces("\xFF" "abc") == std::vector<std::string>{"\xFF" "abc"}));
 
     // kAsciiFlags matches cpt_flag_table() for every ASCII code point
     {
@@ -392,16 +363,14 @@ void sentencepiece() {
           (ids == std::vector<int32_t>{0x20, 0xE2, 0x96, 0x81, 258}));
 }
 
-// The pieces the glm4 expression fixes. Each expected split comes from the reference expression that tools/tokenizer.py
-// ships for the same pre-type, so the two implementations are checked against one another, not against my reading of it.
-// The cases are chosen where glm4 and qwen35 part company: a word run is \p{L} alone (a combining mark starts a piece),
-// a digit run holds at most three digits, and the punctuation class keeps the marks.
-void glm4_pieces() {
+// The pieces of the cased expression (pretok_cased.hpp's header has it), each split made by the `regex` package from that
+// expression, so the two implementations are checked against one another.
+void cased_pieces() {
     struct Case { const char* text; std::vector<std::string> pieces; };
     const std::vector<Case> cases = {
-        {"don't stop believing", {"don", "'t", " stop", " believing"}},
-        {"Don't STOP'T 'RE 've 'M 'LL 'd", {"Don", "'t", " STOP", "'T", " '", "RE", " '", "ve", " '", "M", " '", "LL", " '", "d"}},
-        {"it's a 12345 test", {"it", "'s", " a", " ", "123", "45", " test"}},
+        {"don't stop believing", {"don't", " stop", " believing"}},
+        {"Don't STOP'T 'RE 've 'M 'LL 'd", {"Don't", " STOP'T", " '", "RE", " '", "ve", " '", "M", " '", "LL", " '", "d"}},
+        {"it's a 12345 test", {"it's", " a", " ", "123", "45", " test"}},
         {"123456789", {"123", "456", "789"}},
         {"v1.2.3", {"v", "1", ".", "2", ".", "3"}},
         {"  blank  ", {" ", " blank", "  "}},
@@ -409,36 +378,36 @@ void glm4_pieces() {
         {"line1\r\nline2", {"line", "1", "\r\n", "line", "2"}},
         {"trailing spaces   ", {"trailing", " spaces", "   "}},
         {"tab\tsep\tvals", {"tab", "\tsep", "\tvals"}},
-        {"h\xc3\xa9llo w\xc3\xb6rld", {"h\xc3\xa9llo", " w\xc3\xb6rld"}},
-        {"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x83\x86\xe3\x82\xad\xe3\x82\xb9\xe3\x83\x88", {"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x83\x86\xe3\x82\xad\xe3\x82\xb9\xe3\x83\x88"}},
-        {"e\xcc\x81" "e\xcc\x81" "fa\xc3\xa7 ca", {"e", "\xcc\x81" "e", "\xcc\x81" "fa\xc3\xa7", " ca"}},
-        {"\xc3\xa9\xcc\x81", {"\xc3\xa9", "\xcc\x81"}},
-        {"\xf0\x9f\x8e\x89 emoji \xf0\x9f\x8e\x89", {"\xf0\x9f\x8e\x89", " emoji", " \xf0\x9f\x8e\x89"}},
+        {"h\xC3\xA9llo w\xC3\xB6rld", {"h\xC3\xA9llo", " w\xC3\xB6rld"}},
+        {"\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E\xE3\x83\x86\xE3\x82\xAD\xE3\x82\xB9\xE3\x83\x88", {"\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E\xE3\x83\x86\xE3\x82\xAD\xE3\x82\xB9\xE3\x83\x88"}},
+        {"e\xCC\x81" "e\xCC\x81" "fa\xC3\xA7 ca", {"e\xCC\x81" "e\xCC\x81" "fa\xC3\xA7", " ca"}},
+        {"\xC3\xA9\xCC\x81", {"\xC3\xA9\xCC\x81"}},
+        {"\xF0\x9F\x8E\x89 emoji \xF0\x9F\x8E\x89", {"\xF0\x9F\x8E\x89", " emoji", " \xF0\x9F\x8E\x89"}},
         {"<|user|>\nhello\n", {"<|", "user", "|>\n", "hello", "\n"}},
         {"[id=abc123]call(x) [func=get_weather] {\"a\": 1}", {"[id", "=abc", "123", "]call", "(x", ")", " [", "func", "=get", "_weather", "]", " {\"", "a", "\":", " ", "1", "}"}},
         {"[get_weather]({\"city\": \"Paris\"})", {"[get", "_weather", "]({\"", "city", "\":", " \"", "Paris", "\"})"}},
         {"  \n \t \n  ", {"  \n \t \n", "  "}},
         {"...!?  ok", {"...!?", " ", " ok"}},
         {"a  b   c  ", {"a", " ", " b", "  ", " c", "  "}},
-        {"don't\xe3\x80\x8ctest\xe3\x80\x8d", {"don", "'t", "\xe3\x80\x8ctest", "\xe3\x80\x8d"}},
+        {"don't\xE3\x80\x8Ctest\xE3\x80\x8D", {"don't", "\xE3\x80\x8Ctest", "\xE3\x80\x8D"}},
         {"3.14159 42 7", {"3", ".", "141", "59", " ", "42", " ", "7"}},
         {"-42 +17", {"-", "42", " +", "17"}},
         {"x'y z", {"x", "'y", " z"}},
         {"  ", {"  "}},
         {"\n", {"\n"}},
         {"\t\t", {"\t\t"}},
-        {"\x0c\x0b x", {"\x0c\x0b", " x"}},
-        {"\xc2\xab\xc3\xa7" "a\xc2\xbb 'l'homme", {"\xc2\xab\xc3\xa7" "a", "\xc2\xbb", " '", "l", "'homme"}},
-        {"caf\xc3\xa9 au lait  ", {"caf\xc3\xa9", " au", " lait", "  "}},
+        {"\x0C\x0B x", {"\x0C\x0B", " x"}},
+        {"\xC2\xAB\xC3\xA7" "a\xC2\xBB 'l'homme", {"\xC2\xAB\xC3\xA7" "a", "\xC2\xBB", " '", "l", "'homme"}},
+        {"caf\xC3\xA9 au lait  ", {"caf\xC3\xA9", " au", " lait", "  "}},
         {"0123456789012345", {"012", "345", "678", "901", "234", "5"}},
-        {"'s'T'rE'vE'm'LL'D'\xc4\xb0", {"'s", "'T", "'rE", "'vE", "'m", "'LL", "'D", "'\xc4\xb0"}},
-        {"\xd8\xa7\xd9\x84\xd8\xb9\xd8\xb1\xd8\xa8\xd9\x8a\xd8\xa9 \xd9\xa1\xd9\xa2\xd9\xa3\xd9\xa4", {"\xd8\xa7\xd9\x84\xd8\xb9\xd8\xb1\xd8\xa8\xd9\x8a\xd8\xa9", " ", "\xd9\xa1\xd9\xa2\xd9\xa3", "\xd9\xa4"}},
-        {"Hello, world! It's 2026 \xe2\x80\x94 don't you agree?", {"Hello", ",", " world", "!", " It", "'s", " ", "202", "6", " \xe2\x80\x94", " don", "'t", " you", " agree", "?"}},
-        {"R\xc3\xa9" "flexion\xe2\x80\xa6 l'\xc3\xa9t\xc3\xa9 s'ach\xc3\xa8ve.", {"R\xc3\xa9" "flexion", "\xe2\x80\xa6", " l", "'\xc3\xa9t\xc3\xa9", " s", "'ach\xc3\xa8ve", "."}},
+        {"'s'T'rE'vE'm'LL'D'\xC4\xB0", {"'s'T", "'r", "E'vE", "'m'LL", "'D", "'\xC4\xB0"}},
+        {"\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9 \xD9\xA1\xD9\xA2\xD9\xA3\xD9\xA4", {"\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9", " ", "\xD9\xA1\xD9\xA2\xD9\xA3", "\xD9\xA4"}},
+        {"Hello, world! It's 2026 \xE2\x80\x94 don't you agree?", {"Hello", ",", " world", "!", " It's", " ", "202", "6", " \xE2\x80\x94", " don't", " you", " agree", "?"}},
+        {"R\xC3\xA9" "flexion\xE2\x80\xA6 l'\xC3\xA9t\xC3\xA9 s'ach\xC3\xA8ve.", {"R\xC3\xA9" "flexion", "\xE2\x80\xA6", " l", "'\xC3\xA9t\xC3\xA9", " s", "'ach\xC3\xA8ve", "."}},
         {"<system>\nYou are GLM.\n</system>", {"<system", ">\n", "You", " are", " GLM", ".\n", "</", "system", ">"}},
         {"", {}},
         {" ", {" "}},
-        {"'s't'm'd're've'll'S'T'M'D'RE'VE'LL'rE'vE'lL'Re'Ve'Ll'", {"'s", "'t", "'m", "'d", "'re", "'ve", "'ll", "'S", "'T", "'M", "'D", "'RE", "'VE", "'LL", "'rE", "'vE", "'lL", "'Re", "'Ve", "'Ll", "'"}},
+        {"'s't'm'd're've'll'S'T'M'D'RE'VE'LL'rE'vE'lL'Re'Ve'Ll'", {"'s't", "'m'd", "'re've", "'ll'S", "'T'M", "'D'RE", "'VE'LL", "'r", "E'vE", "'l", "L'Re", "'Ve'Ll", "'"}},
         {"'r", {"'r"}},
         {"'v", {"'v"}},
         {"'l", {"'l"}},
@@ -446,24 +415,24 @@ void glm4_pieces() {
         {"'r\xC3\xA9", {"'r\xC3\xA9"}},
         {" !!\r\n1234", {" !!\r\n", "123", "4"}},
         {" \t\r\n  x", {" \t\r\n", " ", " x"}},
-        {" \xCC\x81" "x", {" \xCC\x81", "x"}},
-        {" \xCC\x81\xCC\x82\r\n", {" \xCC\x81\xCC\x82\r\n"}},
-        {"\xE3\x80\x80\xE3\x80\x80" "x", {"\xE3\x80\x80", "\xE3\x80\x80" "x"}},
+        {" \xCC\x81x", {" \xCC\x81x"}},
+        {" \xCC\x81\xCC\x82\r\n", {" \xCC\x81\xCC\x82", "\r\n"}},
+        {"\xE3\x80\x80\xE3\x80\x80x", {"\xE3\x80\x80", "\xE3\x80\x80x"}},
         {"\xE3\x80\x80\xE3\x80\x80", {"\xE3\x80\x80\xE3\x80\x80"}},
-        {"\xFF" "abc", {"\xFF" "abc"}},
-        {"\xFF\xFE" "abc", {"\xFF\xFE", "abc"}},
-        {" \xFF", {" \xFF"}},
-        {"\xC3" "abc", {"\xC3" "abc"}},
-        {"\xE4\xB8" "1234", {"\xE4\xB8", "123", "4"}},
+        {"HTMLParser parseHTML XMLHttpRequest", {"HTMLParser", " parse", "HTML", " XMLHttp", "Request"}},
+        {"iPhone OpenAI's GPT'S", {"i", "Phone", " Open", "AI's", " GPT'S"}},
+        {"a/b//c /\n/", {"a", "/b", "//", "c", " /\n/"}},
+        {"\xC3\x80\xC3\x89\xC3\xAE\xC3\xB6 \xC7\x84" "abc \xCA\xB0x", {"\xC3\x80\xC3\x89\xC3\xAE\xC3\xB6", " \xC7\x84" "abc", " \xCA\xB0x"}},
+        {"I'M YOU'RE we'VE", {"I'M", " YOU'RE", " we'VE"}},
     };
     for (const Case& c : cases) {
         std::vector<size_t> ends;
-        kGlm4(c.text, std::string(c.text).size(), ends);
+        kCased(c.text, std::string(c.text).size(), ends);
         std::vector<std::string> got;
         size_t from = 0;
         for (size_t e : ends) { got.push_back(std::string(c.text).substr(from, e - from)); from = e; }
         if (got != c.pieces) {
-            std::fprintf(stderr, "FAIL glm4 '%s':", c.text);
+            std::fprintf(stderr, "FAIL cased '%s':", c.text);
             for (const std::string& p : got) std::fprintf(stderr, " [%s]", p.c_str());
             std::fprintf(stderr, " want");
             for (const std::string& p : c.pieces) std::fprintf(stderr, " [%s]", p.c_str());
@@ -471,126 +440,14 @@ void glm4_pieces() {
             ++failures;
         }
     }
-
-    // Differential check against a two-pass decoded code-point reference over edge and stress inputs
-    auto glm4_ref = [](std::string_view text) {
-        using namespace basalt::program::tokenizer;
-        const uint8_t* s = (const uint8_t*) text.data();
-        const size_t size = text.size();
-        const uint16_t* table = cpt_flag_table();
-        std::vector<uint32_t> cps;
-        std::vector<uint16_t> fl;
-        std::vector<size_t> off;
-        for (size_t i = 0; i < size;) {
-            size_t len = 0;
-            const uint32_t c = decode_cp(s, size, i, len);
-            off.push_back(i);
-            cps.push_back(c);
-            fl.push_back(table[c]);
-            i += len;
-        }
-        off.push_back(size);
-        const size_t n = cps.size();
-        auto cpt_at = [&](size_t pos) { return pos < n ? cps[pos] : kOutOfRange; };
-        auto flags_at = [&](size_t pos) { return pos < n ? fl[pos] : (uint16_t) 0; };
-        const uint16_t kNotPunct = kWhitespace | kLetter | kNumber;
-        std::vector<size_t> ends;
-        size_t prev_end = 0;
-        auto add = [&](size_t end) {
-            if (end > prev_end) ends.push_back(off[end]);
-            prev_end = end;
-        };
-        for (size_t pos = 0; pos < n;) {
-            const uint32_t cpt = cps[pos];
-            const uint16_t flags = fl[pos];
-            if (cpt == '\'' && pos + 1 < n) {
-                const uint32_t c1 = ascii_lower(cpt_at(pos + 1));
-                if (c1 == 's' || c1 == 't' || c1 == 'm' || c1 == 'd') { pos += 2; add(pos); continue; }
-                if (pos + 2 < n) {
-                    const uint32_t c2 = ascii_lower(cpt_at(pos + 2));
-                    if ((c1 == 'r' && c2 == 'e') || (c1 == 'v' && c2 == 'e') || (c1 == 'l' && c2 == 'l')) {
-                        pos += 3; add(pos); continue;
-                    }
-                }
-            }
-            if (!(cpt == '\r' || cpt == '\n' || (flags & kNumber))) {
-                if ((flags & kLetter) || (flags_at(pos + 1) & kLetter)) {
-                    ++pos;
-                    while (flags_at(pos) & kLetter) ++pos;
-                    add(pos);
-                    continue;
-                }
-            }
-            if (flags & kNumber) {
-                size_t run = 1;
-                while (pos + run < n && run < 3 && (flags_at(pos + run) & kNumber)) ++run;
-                pos += run;
-                add(pos);
-                continue;
-            }
-            uint16_t flags2 = (cpt == ' ' ? flags_at(pos + 1) : flags);
-            if (!(flags2 & kNotPunct) && flags) {
-                pos += (cpt == ' ');
-                while (!(flags2 & kNotPunct) && flags2) flags2 = flags_at(++pos);
-                uint32_t c2 = cpt_at(pos);
-                while (c2 == '\r' || c2 == '\n') c2 = cpt_at(++pos);
-                add(pos);
-                continue;
-            }
-            size_t num_ws = 0, last_end_rn = 0;
-            while (flags_at(pos + num_ws) & kWhitespace) {
-                const uint32_t c2 = cpt_at(pos + num_ws);
-                if (c2 == '\r' || c2 == '\n') last_end_rn = pos + num_ws + 1;
-                ++num_ws;
-            }
-            if (last_end_rn > 0) { pos = last_end_rn; add(pos); continue; }
-            if (num_ws > 1 && cpt_at(pos + num_ws) != kOutOfRange) { pos += num_ws - 1; add(pos); continue; }
-            if (num_ws > 0) { pos += num_ws; add(pos); continue; }
-            add(++pos);
-        }
-        return ends;
-    };
-
-    const char* atoms[] = {
-        "a", "Z", "0", "9", "'", "s", "T", "r", "E", "v", "l", "L", " ", "\t", "\r", "\n",
-        "!", ".", "-", "_", "\xC3\xA9", "\xCC\x81", "\xE4\xB8\xAD", "\xE3\x80\x80", "\xC2\xA0",
-        "\xD9\xA1", "\xF0\x9F\x8E\x89", "\xFF", "\xC3", "\xE2\x96",
-    };
-    constexpr size_t kAtoms = sizeof(atoms) / sizeof(atoms[0]);
-    std::string stress;
-    uint64_t rng = 0xCAFEBABE12345678ull;
-    for (int i = 0; i < 3000; ++i) {
-        rng = rng * 6364136223846793005ull + 1442695040888963407ull;
-        stress += atoms[(rng >> 32) % kAtoms];
-    }
-    std::string all_bytes(256, '\0');
-    for (int b = 0; b < 256; ++b) all_bytes[(size_t) b] = (char) b;
-    for (const std::string& sample : {stress, all_bytes, std::string("\x00\x01\x7F" "a", 4)}) {
-        std::vector<size_t> got;
-        kGlm4(sample.data(), sample.size(), got);
-        CHECK(got == glm4_ref(sample));
-    }
 }
 
 int parity(const std::string& dir, const std::string& golden) {
     Tokenizer t;
     std::string err;
     const auto t0 = std::chrono::steady_clock::now();
-    // the rule the pack names
-    const std::string cfg = read_all(dir + "/tokenizer.json");
-    const PreTok pre = cfg.find("\"pre\": \"joyai-llm\"") != std::string::npos   ? kJoyai
-                       : cfg.find("\"pre\": \"hy_v4\"") != std::string::npos      ? kJoyai
-                       : cfg.find("\"pre\": \"glm4\"") != std::string::npos       ? kGlm4
-                       : cfg.find("\"pre\": \"glm5\"") != std::string::npos       ? kGlm4
-                       : kQwen35;
-    if (pre == nullptr) {
-        std::fprintf(stderr, "the pre-tokenizer of this pack belongs to a model this build left out\n");
-        return 1;
-    }
-    t.set_pretokenize(pre);
-    t.set_ignore_merges(cfg.find("\"pre\": \"qwen4\"") != std::string::npos
-                        || cfg.find("\"pre\": \"glm4\"") != std::string::npos
-                        || cfg.find("\"pre\": \"glm5\"") != std::string::npos);
+    t.set_pretokenize(kCased);
+    t.set_ignore_merges(true);
     if (!t.load(read_all(dir + "/vocab.json"), read_all(dir + "/merges.txt"), read_all(dir + "/token_type.json"), err)) {
         std::fprintf(stderr, "load: %s\n", err.c_str());
         return 1;
@@ -846,7 +703,7 @@ int main(int argc, char** argv) {
     synthetic();
     cased_digits();
     sentencepiece();
-    glm4_pieces();
+    cased_pieces();
     json_scan_edges();
     memo_and_map_edges();
     if (failures) return 1;

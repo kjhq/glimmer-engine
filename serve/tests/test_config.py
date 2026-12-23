@@ -48,6 +48,17 @@ from tools.flags.table import built_in_models  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 TMP = tempfile.TemporaryDirectory()
+# no flag of the table takes two values today: a made-up one keeps the form tested
+PAIR_FORM = mock.patch.dict(ENGINE_VALUE_FORMS, {"layer-range": ["start", "end"]})
+
+
+def setUpModule():
+    PAIR_FORM.start()
+
+
+def tearDownModule():
+    PAIR_FORM.stop()
+
 posix_only = unittest.skipUnless(os.name == "posix", "POSIX paths and symlinks")
 
 
@@ -131,14 +142,14 @@ class ConfigFile(unittest.TestCase):
     def test_bench_takes_only_engine_settings_and_gpu_selection(self):
         path = conf({"server": {"port": 9000, "open": True},
                      "engine": {"gpu": [0, 1], "gpu-mode": "split", "gpu-share": [3, 1], "kv": "int8",
-                                "resident-experts": True, "control-vector-layer-range": [3, 9]},
+                                "reproducible": True, "layer-range": [3, 9]},
                      "models": [{"model": "my pack.basalt", "alias": "demo", "seed": 7, "vision": "cpu",
-                                 "max-running": 2, "kv-pool": "full", "resident-experts": False, "kv": "fp16"}]})
-        flags = {"--control-vector-layer-range", "--kv", "--max-running", "--kv-pool"}
+                                 "max-running": 2, "kv-pool": "full", "reproducible": False, "kv": "fp16"}]})
+        flags = {"--layer-range", "--kv", "--max-running", "--kv-pool"}
         with mock.patch("serve.config.engine_flags_of", return_value=flags):
             self.assertEqual(bench_args(path, "basalt"),
                              ["--model", str(Path(path).parent / "my pack.basalt"), "--gpu", "0,1", "--gpu-mode",
-                              "split", "--gpu-share", "3,1", "--control-vector-layer-range", "3", "9",
+                              "split", "--gpu-share", "3,1", "--layer-range", "3", "9",
                               "--kv", "fp16", "--max-running", "2", "--kv-pool", "full"])
 
     def test_bench_requires_a_working_flag_check(self):
@@ -191,13 +202,13 @@ class ConfigFile(unittest.TestCase):
 
     def test_blocks(self):
         cfg = load_config_file(conf({"version": 2, "server": {"port": 9000, "lazy": False, "allowed-host": ["a", "b"]},
-                                     "engine": {"--kv": "int8", "resident-experts": True, "vision": 2},
+                                     "engine": {"--kv": "int8", "reproducible": True, "vision": 2},
                                      "models": [{"model": "m.basalt", "max-context": 32768, "--gpu": "0,1"}]}), build_parser())
         self.assertEqual(cfg.server_argv, ["--port", "9000", "--allowed-host", "a", "--allowed-host", "b"])
         entry = cfg.models[0]
         self.assertEqual(entry.argv[:2], ["--vision", "2"])
         self.assertEqual(entry.argv[-2:], ["--gpu", "0,1"])
-        self.assertEqual(entry.shared_words, ["--kv", "int8", "--resident-experts"])
+        self.assertEqual(entry.shared_words, ["--kv", "int8", "--reproducible"])
         self.assertEqual(entry.own_words, ["--max-context", "32768"])
 
     def test_paths_are_relative_to_the_file(self):
@@ -222,25 +233,25 @@ class ConfigFile(unittest.TestCase):
 
     def test_the_exact_shape(self):
         p = conf({"engine": {"conversation-cache-disk-mib": 32768, "idle-sleep": 300, "pool-workers": 8, "vram-reserve-mib": 500},
-                  "models": [{"alias": "Qwen 3.8 FN", "gpu": "all", "gpu-mode": "peer", "kv": "int8", "max-context": 262144,
+                  "models": [{"alias": "Glimmer NVFP4", "gpu": "all", "gpu-mode": "split", "kv": "int8", "max-context": 262144,
                               "model": "a.basalt", "max-running": 4, "vision": "dynamic"},
-                             {"alias": "DeepSeek V4.1 Flash", "gpu": [0, 1], "gpu-mode": "peer", "gpu-share": [3, 1], "max-context": 1048576,
+                             {"alias": "Glimmer FP8", "gpu": [0, 1], "gpu-mode": "split", "gpu-share": [3, 1], "max-context": 1048576,
                               "model": "b.basalt", "vision": "dynamic"}],
                   "server": {"host": "0.0.0.0", "port": 8080}})
-        (qwen, _, qfile, _), (ds, _, dfile, _) = model_settings(build_parser(), ["--config", p])
-        self.assertEqual((qwen.alias, qwen.max_running, qwen.gpu, qwen.gpu_mode, qwen.gpu_share, qwen.vision, qwen.idle_sleep, qwen.host, qwen.port),
-                         ("Qwen 3.8 FN", 4, "all", "peer", None, "dynamic", 300, "0.0.0.0", 8080))
-        self.assertEqual((ds.alias, ds.max_running, ds.gpu, ds.gpu_mode, ds.gpu_share, ds.vision, ds.idle_sleep, ds.host, ds.port),
-                         ("DeepSeek V4.1 Flash", None, "0,1", "peer", "3,1", "dynamic", 300, "0.0.0.0", 8080))
-        for words in (qfile, dfile):
+        (one, _, file1, _), (two, _, file2, _) = model_settings(build_parser(), ["--config", p])
+        self.assertEqual((one.alias, one.max_running, one.gpu, one.gpu_mode, one.gpu_share, one.vision, one.idle_sleep, one.host, one.port),
+                         ("Glimmer NVFP4", 4, "all", "split", None, "dynamic", 300, "0.0.0.0", 8080))
+        self.assertEqual((two.alias, two.max_running, two.gpu, two.gpu_mode, two.gpu_share, two.vision, two.idle_sleep, two.host, two.port),
+                         ("Glimmer FP8", None, "0,1", "split", "3,1", "dynamic", 300, "0.0.0.0", 8080))
+        for words in (file1, file2):
             self.assertEqual(flag_value(words, "--pool-workers"), "8")
             self.assertEqual(flag_value(words, "--vram-reserve-mib"), "500")
             self.assertEqual(flag_value(words, "--conversation-cache-disk-mib"), "32768")
-        self.assertEqual(flag_value(qfile, "--kv"), "int8")
-        self.assertIsNone(flag_value(dfile, "--kv"))
-        self.assertEqual(flag_value(qfile, "--max-running"), "4")
-        self.assertEqual(flag_value(qfile, "--max-context"), "262144")     # every slot reaches the whole context
-        self.assertEqual(flag_value(dfile, "--max-context"), "1048576")
+        self.assertEqual(flag_value(file1, "--kv"), "int8")
+        self.assertIsNone(flag_value(file2, "--kv"))
+        self.assertEqual(flag_value(file1, "--max-running"), "4")
+        self.assertEqual(flag_value(file1, "--max-context"), "262144")     # every slot reaches the whole context
+        self.assertEqual(flag_value(file2, "--max-context"), "1048576")
 
     def test_disk_write_queue_is_independent_of_disk_budget(self):
         p = conf({"engine": {"conversation-cache-disk-mib": 32768, "conversation-cache-disk-queue-mib": 16384},
@@ -278,25 +289,25 @@ class ConfigFile(unittest.TestCase):
             "engine": {
                 "fit-max-tokens": True,
                 "grammar": True,
-                "resident-experts": True,
-                "route-tail-skip": 7,
+                "reproducible": True,
+                "gap-warnings": 7,
             },
             "models": [
                 {"model": "a.basalt", "max-running": 2, "max-context": 8192},
                 {"model": "b.basalt", "max-running": 2, "max-context": 8192,
                  "fit-max-tokens": False, "grammar": False,
-                 "resident-experts": False, "route-tail-skip": False},
+                 "reproducible": False, "gap-warnings": False},
             ],
         })
         (a, _, afile, _), (b, _, bfile, _) = model_settings(build_parser(), ["--config", p])
         self.assertTrue((a.fit_max_tokens, a.grammar) == (True, True))
         self.assertEqual(flag_value(afile, "--max-context"), "8192")
-        self.assertIn("--resident-experts", afile)
-        self.assertEqual(flag_value(afile, "--route-tail-skip"), "7")
+        self.assertIn("--reproducible", afile)
+        self.assertEqual(flag_value(afile, "--gap-warnings"), "7")
         self.assertEqual((b.fit_max_tokens, b.grammar), (False, False))
         self.assertEqual(flag_value(bfile, "--max-context"), "8192")
-        self.assertNotIn("--resident-experts", bfile)
-        self.assertNotIn("--route-tail-skip", bfile)
+        self.assertNotIn("--reproducible", bfile)
+        self.assertNotIn("--gap-warnings", bfile)
 
     def test_the_ram_reserve(self):
         p = conf({"engine": {"ram-reserve-mib": 4096}, "models": [{"model": "a.basalt"}, {"model": "b.basalt"}]})
@@ -382,14 +393,14 @@ class ConfigFile(unittest.TestCase):
                          ({"models": [entry], "engine": {"model": "x"}}, "in a model entry"),
                          ({"models": [entry], "engine": {"spec": None}}, "expected a string or number"),
                          ({"models": [entry], "engine": {"spec": ""}}, "expected a string or number"),
-                         ({"models": [entry], "engine": {"control-vector-layer-range": []}}, "must be a list \\[start, end\\], got \\[\\]"),
-                         ({"models": [entry], "engine": {"control-vector-layer-range": "4 44"}},
-                          'control-vector-layer-range must be a list \\[start, end\\], got "4 44"'),
-                         ({"models": [entry], "engine": {"control-vector-layer-range": [4]}}, "must be a list"),
+                         ({"models": [entry], "engine": {"layer-range": []}}, "must be a list \\[start, end\\], got \\[\\]"),
+                         ({"models": [entry], "engine": {"layer-range": "4 44"}},
+                          'layer-range must be a list \\[start, end\\], got "4 44"'),
+                         ({"models": [entry], "engine": {"layer-range": [4]}}, "must be a list"),
                          ({"models": [entry], "engine": {"kv": ["int8", "x"]}}, 'kv takes one value, got \\["int8", "x"\\]'),
-                         ({"models": [entry, {"model": "b", "control-vector-layer-range": 4}]}, "must be a list"),
-                         ({"models": [entry], "engine": {"control-vector-layer-range": [4, [44]]}}, "expected a string or number"),
-                         ({"models": [entry], "engine": {"control-vector-layer-range": [4, True]}}, "expected a string or number"),
+                         ({"models": [entry, {"model": "b", "layer-range": 4}]}, "must be a list"),
+                         ({"models": [entry], "engine": {"layer-range": [4, [44]]}}, "expected a string or number"),
+                         ({"models": [entry], "engine": {"layer-range": [4, True]}}, "expected a string or number"),
                          ({"models": [entry], "engine": {"kv": {"a": 1}}}, "expected a string or number"),
                          ({"models": [entry], "engine": []}, "must be an object")):
             with self.assertRaisesRegex(ValueError, msg, msg=str(obj)):
@@ -410,15 +421,11 @@ class ConfigFile(unittest.TestCase):
         check_engine_flags(["--anything", "1"], None, "x")      # no readable binary: unchecked
         with self.assertRaisesRegex(ValueError, "command line: --kvv is not an engine flag"):
             check_engine_flags(["--kv", "int8", "--kvv", "1"], known, "command line")
-        # a flag of a model the binary was built without (BASALT_MODELS) is named as such, not as unknown
-        with self.assertRaisesRegex(ValueError, "x: --kv-resident is for qwen4exp, qwen35, qwen35moe, which this engine "
-                                                "build left out"):
-            check_engine_flags(["--kv-resident", "40960"], known, "x")
 
     def test_list_values_become_words(self):
         engine = load_config_file(conf({"models": [{"model": "m"}], "engine": {
-            "control-vector-layer-range": [4, 44], "kv": "int8", "resident_experts": True, "no-x": False, "rate": 0.5}}), build_parser()).models[0].shared_words
-        self.assertEqual(engine, ["--control-vector-layer-range", "4", "44", "--kv", "int8", "--resident-experts",
+            "layer-range": [4, 44], "kv": "int8", "reproducible": True, "no-x": False, "rate": 0.5}}), build_parser()).models[0].shared_words
+        self.assertEqual(engine, ["--layer-range", "4", "44", "--kv", "int8", "--reproducible",
                                   "--rate", "0.5"])
 
 
@@ -443,22 +450,18 @@ class Precedence(unittest.TestCase):
         self.assertTrue(parse(["--lazy"], {"server": {"lazy": False}})[0].lazy)
 
     def test_engine_flags(self):
-        _, _, file_words, cli_words = parse(["--spec", "5", "--kv", "fp16", "--resident-experts"],
+        _, _, file_words, cli_words = parse(["--spec", "5", "--kv", "fp16", "--reproducible"],
                                             {"engine": {"spec": 7, "max-context": 32768, "kv": "int8"}})
         self.assertEqual(file_words, ["--spec", "7", "--max-context", "32768", "--kv", "int8"])
-        self.assertEqual(cli_words, ["--spec", "5", "--kv", "fp16", "--resident-experts"])
+        self.assertEqual(cli_words, ["--spec", "5", "--kv", "fp16", "--reproducible"])
 
-    def test_route_tail_skip_config_words(self):
+    def test_optional_value_config_words(self):
         # the optional-value flag: a number is its value, true is the bare flag, false leaves it off
-        for value, words in ((7, ["--route-tail-skip", "7"]), (True, ["--route-tail-skip"]), (False, [])):
-            _, _, file_words, _ = parse([], {"engine": {"route-tail-skip": value}})
+        for value, words in ((7, ["--gap-warnings", "7"]), (True, ["--gap-warnings"]), (False, [])):
+            _, _, file_words, _ = parse([], {"engine": {"gap-warnings": value}})
             self.assertEqual(file_words, words)
-        _, _, _, cli_words = parse(["--route-tail-skip", "--resident-experts"])
-        self.assertEqual(cli_words, ["--route-tail-skip", "--resident-experts"])
-
-    def test_route_prior_config_words(self):
-        _, _, file_words, _ = parse([], {"engine": {"route-prior": 1.5}})
-        self.assertEqual(file_words, ["--route-prior", "1.5"])
+        _, _, _, cli_words = parse(["--gap-warnings", "--reproducible"])
+        self.assertEqual(cli_words, ["--gap-warnings", "--reproducible"])
 
     def test_the_command_line_wins_over_the_file(self):
         # the engine reads its words in order and a later flag wins
@@ -468,17 +471,17 @@ class Precedence(unittest.TestCase):
         self.assertEqual(flag_value(words, "--kv"), "fp16")
 
     def test_switches(self):
-        _, _, file_words, cli_words = parse(["--resident-experts"], {"engine": {"on": True, "off": False}})
+        _, _, file_words, cli_words = parse(["--reproducible"], {"engine": {"on": True, "off": False}})
         self.assertEqual(file_words, ["--on"])
-        self.assertEqual(cli_words, ["--resident-experts"])
+        self.assertEqual(cli_words, ["--reproducible"])
 
     def test_cli_passes_a_two_value_flag_as_typed(self):
-        _, _, _, cli_words = parse(["--control-vector-layer-range", "4", "44", "--resident-experts"])
-        self.assertEqual(cli_words, ["--control-vector-layer-range", "4", "44", "--resident-experts"])
-        _, _, file_words, cli_words = parse(["--control-vector-layer-range", "1", "2"],
-                                            {"engine": {"control-vector-layer-range": [4, 44]}})
-        self.assertEqual(file_words + cli_words, ["--control-vector-layer-range", "4", "44",
-                                                  "--control-vector-layer-range", "1", "2"])
+        _, _, _, cli_words = parse(["--layer-range", "4", "44", "--reproducible"])
+        self.assertEqual(cli_words, ["--layer-range", "4", "44", "--reproducible"])
+        _, _, file_words, cli_words = parse(["--layer-range", "1", "2"],
+                                            {"engine": {"layer-range": [4, 44]}})
+        self.assertEqual(file_words + cli_words, ["--layer-range", "4", "44",
+                                                  "--layer-range", "1", "2"])
 
     def test_negative_value_words(self):
         _, _, _, cli_words = parse(["--vram-reserve-mib", "-1", "--x=-2"])
@@ -495,18 +498,18 @@ class Precedence(unittest.TestCase):
                 check_engine_flags([flag, "peer"], {flag}, "--config c.json")
 
     def test_extras(self):
-        self.assertEqual(split_engine_extras(["--kv", "int8", "--resident-experts", "--seed=3", "--x", "-1"]),
-                         ["--kv", "int8", "--resident-experts", "--seed", "3", "--x", "-1"])
+        self.assertEqual(split_engine_extras(["--kv", "int8", "--reproducible", "--seed=3", "--x", "-1"]),
+                         ["--kv", "int8", "--reproducible", "--seed", "3", "--x", "-1"])
         self.assertEqual(split_engine_extras([]), [])
         for bad in (["stray"], ["-1", "--x"], ["--"]):
             with self.assertRaises(ValueError):
                 split_engine_extras(bad)
 
     def test_former_server_options_are_engine_flags(self):
-        for name in ("spec", "mtp-max-t", "max-context", "peer-exclusive"):
+        for name in ("spec", "max-context", "stall-seconds"):
             self.assertNotIn(name, server_options(build_parser()))
-        _, _, _, cli_words = parse(["--spec", "5", "--peer-exclusive", "--max-context=8192"])
-        self.assertEqual(cli_words, ["--spec", "5", "--peer-exclusive", "--max-context", "8192"])
+        _, _, _, cli_words = parse(["--spec", "5", "--reproducible", "--max-context=8192"])
+        self.assertEqual(cli_words, ["--spec", "5", "--reproducible", "--max-context", "8192"])
 
     def test_server_read_flags_are_found_last_wins(self):
         self.assertEqual(flag_value(["--spec", "3", "--kv", "x", "--spec", "5"], "--spec"), "5")
@@ -514,11 +517,11 @@ class Precedence(unittest.TestCase):
         self.assertIsNone(flag_value([], "--spec"))
 
     def test_startup_items(self):
-        self.assertEqual(start_items(["--max-context", "32768", "--resident-experts", "--kv", "int8",
-                                      "--control-vector-layer-range", "4", "44", "--pool-workers", "8",
+        self.assertEqual(start_items(["--max-context", "32768", "--reproducible", "--kv", "int8",
+                                      "--layer-range", "4", "44", "--pool-workers", "8",
                                       "--vram-reserve-mib", "500", "--conversation-cache-disk-mib", "32768"],
                                      ["--spec", "7", "--pool-workers", "12"]),
-                         ["ctx=32768", "resident-experts", "kv=int8", "control-vector-layer-range=4,44", "reserve=500MiB",
+                         ["ctx=32768", "reproducible", "kv=int8", "layer-range=4,44", "reserve=500MiB",
                           "disk-cache=32768MiB", "spec=7", "pool=12"])
         self.assertEqual(start_items([], [], grammar=(False, "cli")), ["grammar=off"])
         self.assertEqual(start_items([], []), [])
@@ -526,8 +529,8 @@ class Precedence(unittest.TestCase):
         self.assertEqual(start_items(["--conversation-cache-dir", "/x"], [], debug=True), ["conversation-cache-dir=/x"])
 
     def test_model_line_pads_the_name(self):
-        self.assertEqual(model_line("Qwen", 12, ["kv=int8", "ctx=8192"]), "[server] Qwen         kv=int8 ctx=8192")
-        self.assertEqual(model_line("Qwen", 4, []), "[server] Qwen")
+        self.assertEqual(model_line("Muse", 12, ["kv=int8", "ctx=8192"]), "[server] Muse         kv=int8 ctx=8192")
+        self.assertEqual(model_line("Muse", 4, []), "[server] Muse")
 
 
 class SamplingOptions(unittest.TestCase):
@@ -822,16 +825,11 @@ class EveryOption(unittest.TestCase):
         listed = engine_flags_of(str(engine_bin)) or set()
         self.assertIsNone(built_flag_mismatch(listed))
 
-    def test_built_flag_mismatch_supports_partial_model_builds(self):
-        all_models = set(built_in_models(ROOT))
-        qwen4 = engine_flags_for_models({"qwen4exp"})
-        ernie = engine_flags_for_models({"ernie55"})
-        self.assertIsNone(built_flag_mismatch(engine_flags_for_models(all_models)))
-        self.assertIsNone(built_flag_mismatch(qwen4))
-        self.assertIsNone(built_flag_mismatch(ernie))
-        self.assertNotIn("--max-running", ernie)
-        self.assertEqual(built_flag_mismatch(qwen4 - {"--kv"}), ({"--kv"}, set()))
-        self.assertEqual(built_flag_mismatch(qwen4 | {"--no-such-flag"}), (set(), {"--no-such-flag"}))
+    def test_built_flag_mismatch(self):
+        listed = engine_flags_for_models(set(built_in_models(ROOT)))
+        self.assertIsNone(built_flag_mismatch(listed))
+        self.assertEqual(built_flag_mismatch(listed - {"--kv"}), ({"--kv"}, set()))
+        self.assertEqual(built_flag_mismatch(listed | {"--no-such-flag"}), (set(), {"--no-such-flag"}))
 
 
 class ApiKey(unittest.TestCase):
@@ -877,9 +875,9 @@ class Startup(unittest.TestCase):
         code, err = self.run_server({"models": [{**entry, "gpu": "a,b"}], "server": {"mock-engine": True}})
         self.assertIn('gpu "a,b": expected a card number like 0, a list like 0,1 (the first is the main card), or all; see docs/configuration/gpus.md', err)
         code, err = self.run_server({"models": [{**entry, "gpu": "0,1"}], "server": {"mock-engine": True}})
-        self.assertIn("gpu 0,1 names 2 cards: set gpu-mode to peer, split or tensor; see docs/configuration/gpus.md", err)
-        code, err = self.run_server({"models": [{**entry, "gpu": 0, "gpu-mode": "peer"}], "server": {"mock-engine": True}})
-        self.assertIn('gpu-mode peer: gpu names one card (gpu "0"); a mode needs two or more', err)
+        self.assertIn("gpu 0,1 names 2 cards: set gpu-mode to split; see docs/configuration/gpus.md", err)
+        code, err = self.run_server({"models": [{**entry, "gpu": 0, "gpu-mode": "split"}], "server": {"mock-engine": True}})
+        self.assertIn('gpu-mode split: gpu names one card (gpu "0"); a mode needs two or more', err)
         code, err = self.run_server({"models": [entry]}, "--mock-engine", "--api-key", "")
         self.assertEqual(code, 2)
         self.assertIn("--api-key is empty", err)

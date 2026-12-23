@@ -50,8 +50,8 @@ class Text(unittest.TestCase):
         # on its own line, after the last key's comment
         self.assertEqual(self.edit("engine", {"spec": 6}),
                          TEXT.replace("32768 // plenty\n", '32768, // plenty\n    "spec": 6\n'))
-        self.assertEqual(self.edit(0, {"gpu": "0,1", "gpu-mode": "peer"}),
-                         TEXT.replace('"gpu": 0 }', '"gpu": "0,1", "gpu-mode": "peer" }'))
+        self.assertEqual(self.edit(0, {"gpu": "0,1", "gpu-mode": "split"}),
+                         TEXT.replace('"gpu": 0 }', '"gpu": "0,1", "gpu-mode": "split" }'))
         self.assertEqual(self.edit(1, {"top-k": 40}), TEXT.replace("0.6   // calm\n", '0.6,   // calm\n      "top-k": 40\n'))
         self.assertEqual(self.edit(2, {"top-k": 40}), TEXT.replace('"twin" }', '"twin", "top-k": 40 }'))
 
@@ -166,7 +166,7 @@ class Allowed(unittest.TestCase):
             self.refused("by hand on the command line only$", {"engine-bin": "x"}, block)
         # who gets in, programs and diagnostics, by name: a mark that goes missing shows here
         self.assertLessEqual({"api-key", "api-key-file", "host", "web-host", "listen-fd", "allowed-host", "cors-origin", "image-url-host", "image-dir",
-                              "image-remote-only", "vision-exe", "engine-bin", "debug", "trace-dir", "draft-log", "exp", "totals-file",
+                              "image-remote-only", "vision-exe", "engine-bin", "debug", "trace-dir", "draft-log", "totals-file",
                               *(k for k in table["engine"] if k.startswith(("diag-", "dump-", "trace-")))}, BY_HAND)
         self.assertFalse({"port", "conversation-cache-disk-mib", "conversation-cache-dir", "idle-unload", "kv", "alias", "model",
                           "max-context", "gpu", "spec", "max-queue", "request-lines"} & BY_HAND)
@@ -210,12 +210,11 @@ class Allowed(unittest.TestCase):
             text = edit_text('{"models": [{"model": "m"}]}', 0, {"alias": value})
             self.assertEqual(read_config("x", text)["models"], [{"model": "m", "alias": value}])
         self.refused("is not one of fp16", {"kv": "q8_0"})
-        self.refused("is not one of", {"drafter": "eagle"})
+        self.refused("is not one of", {"script-filter": "eagle"})
         self.refused("takes a value", {"max-context": True})
-        self.refused("is a switch", {"resident-experts": "yes"})
-        self.refused("takes a number", {"rope-scale": "two"})
-        self.assertEqual(checked_changes("entry", {"--Max_Context": 65536, "gpu": [0, 1], "relaxed-drafting": True, "kv": None}),
-                         {"max-context": 65536, "gpu": [0, 1], "relaxed-drafting": True, "kv": None})
+        self.refused("is a switch", {"reproducible": "yes"})
+        self.assertEqual(checked_changes("entry", {"--Max_Context": 65536, "gpu": [0, 1], "reproducible": True, "kv": None}),
+                         {"max-context": 65536, "gpu": [0, 1], "reproducible": True, "kv": None})
 
 
 class File(unittest.TestCase):
@@ -234,10 +233,10 @@ class File(unittest.TestCase):
         return editor.save(target, changes, editor.propose(target, changes, True)["revision"])
 
     def test_a_proposal_writes_nothing(self):
-        p = self.editor().propose("big", {"gpu": [0, 1], "gpu-mode": "peer"}, True)
+        p = self.editor().propose("big", {"gpu": [0, 1], "gpu-mode": "split"}, True)
         self.assertEqual((p["target"], p["block"], p["name"], p["file"]), ("models[0]", "entry", "big", "basalt_config.json"))
         self.assertNotIn("paste", p)
-        self.assertEqual(p["changes"], [{"key": "gpu", "from": 0, "to": [0, 1]}, {"key": "gpu-mode", "from": None, "to": "peer"}])
+        self.assertEqual(p["changes"], [{"key": "gpu", "from": 0, "to": [0, 1]}, {"key": "gpu-mode", "from": None, "to": "split"}])
         self.assertEqual((self.path.read_text(), os.listdir(self.dir)), (TEXT, ["basalt_config.json"]))
 
     def test_targets(self):
@@ -344,13 +343,13 @@ class File(unittest.TestCase):
 
     def test_a_card_this_machine_does_not_have(self):
         e = self.editor(cards=lambda: self.CARDS)
-        for changes, n in (({"gpu": [0, 2], "gpu-mode": "peer"}, 2), ({"gpu": "3"}, 3), ({"gpu": 7}, 7)):
+        for changes, n in (({"gpu": [0, 2], "gpu-mode": "split"}, 2), ({"gpu": "3"}, 3), ({"gpu": 7}, 7)):
             with self.assertRaisesRegex(ValueError, rf"^gpu: this machine has no card {n}\. Its cards: 0 \(RTX 5090, 32 GiB\), 1 \(RTX 5060 Ti, 16 GiB\)$"):
                 e.propose("big", changes, True)
             self.assertEqual(e.propose("big", changes, False)["paste"], "remote")        # who may not save is told nothing
             self.assertNotIn("paste", self.editor().propose("big", changes, True))       # cards not known: nothing to say
-        self.assertEqual(e.propose("big", {"gpu": "0,1", "gpu-mode": "peer"}, True)["op"], "set")
-        self.assertEqual(e.propose("big", {"gpu": "all", "gpu-mode": "peer"}, True)["op"], "set")
+        self.assertEqual(e.propose("big", {"gpu": "0,1", "gpu-mode": "split"}, True)["op"], "set")
+        self.assertEqual(e.propose("big", {"gpu": "all", "gpu-mode": "split"}, True)["op"], "set")
         self.assertEqual(e.view({})["cards"], self.CARDS)
         with mock.patch.dict(os.environ):
             os.environ.pop("CUDA_VISIBLE_DEVICES", None)
@@ -395,9 +394,9 @@ class File(unittest.TestCase):
     def test_a_flag_the_model_lacks(self):
         with mock.patch.object(config_edit, "flag_refused", return_value=True) as ask, \
                 mock.patch("serve.config_check.engine_flags_of", return_value=None):
-            with self.assertRaisesRegex(ValueError, "this model has no setting drafter"):
-                self.editor(engine_bin="basalt").propose("big", {"drafter": "mtp"}, True)
-        self.assertEqual(ask.call_args[0], ("basalt", str(self.dir / "a/Big.basalt"), ["--drafter", "mtp"]))
+            with self.assertRaisesRegex(ValueError, "this model has no setting spec"):
+                self.editor(engine_bin="basalt").propose("big", {"spec": 4}, True)
+        self.assertEqual(ask.call_args[0], ("basalt", str(self.dir / "a/Big.basalt"), ["--spec", "4"]))
 
     def test_what_keeps_a_change_from_working(self):
         p = self.editor("--max-context=8192", "--kv", "fp8").propose("engine", {"kv": "nvfp4", "max-context": 65536, "temperature": 1}, True)
@@ -495,8 +494,8 @@ class File(unittest.TestCase):
         pack = self.dir / "m.basalt"
         pack.touch()
         e = ConfigEditor(None, ["--model", str(pack), "--engine-bin", "basalt"])
-        p = e.propose("m", {"gpu": [0, 1], "gpu-mode": "peer", "kv": "int8", "resident-experts": True}, True)
-        self.assertEqual((p["paste"], p["add"]), ("no-file", "--gpu 0,1 --gpu-mode peer --kv int8 --resident-experts"))
+        p = e.propose("m", {"gpu": [0, 1], "gpu-mode": "split", "kv": "int8", "reproducible": True}, True)
+        self.assertEqual((p["paste"], p["add"]), ("no-file", "--gpu 0,1 --gpu-mode split --kv int8 --reproducible"))
         with self.assertRaisesRegex(ValueError, "set gpu-mode"):
             e.propose("m", {"gpu": [0, 1]}, True)
         with self.assertRaisesRegex(ValueError, "integer"):

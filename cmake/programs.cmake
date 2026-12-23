@@ -1,4 +1,4 @@
-# cmake/programs.cmake - the programs: the engine (basalt), its server and session libraries, the grammar and tokenizer, basalt-bench and the image encoder sidecar.
+# cmake/programs.cmake - the programs: the engine (basalt), its server and session libraries, the grammar and tokenizer, basalt-bench and the image and video preprocessing.
 # Included from the top-level CMakeLists.txt at its place in the order.
 
 # `basalt` (generate.cpp): the engine program that composes the components into a token.  The prompt arrives as
@@ -56,11 +56,6 @@ if(BUILD_TESTING AND NOT WIN32)
   # the server asks the binary for its flags; the list is one flag a line, with its own name among them
   basalt_cpu_test(NAME list_flags_test COMMAND basalt --list-flags)
   set_tests_properties(list_flags_test PROPERTIES PASS_REGULAR_EXPRESSION "(^|\n)--list-flags\r?\n")
-  if(BASALT_MODELS STREQUAL "qwen4exp" AND _qwen4exp_cuobjdump)
-    basalt_cpu_test(NAME qwen4exp_kernel_stack COMMAND ${CMAKE_COMMAND}
-      "-DCUOBJDUMP=${_qwen4exp_cuobjdump}" "-DBINARY=$<TARGET_FILE:basalt>"
-      "-DHEADER=${_qwen4exp_stack_header}" -P "${_qwen4exp_stack_script}")
-  endif()
 endif()
 target_include_directories(basalt PRIVATE ${_gpu_include_directories} ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(basalt PRIVATE models serve_shared engine_session ${_gpu_runtime_target})
@@ -79,7 +74,7 @@ if(BASALT_BOLT)
     DEPENDS basalt "${_fdata}" VERBATIM)
 endif()
 include(${CMAKE_CURRENT_LIST_DIR}/doctor.cmake)   # `basalt doctor` and its tests
-# `basalt serve` runs the Python server from the directory above bin/; the engine reads its expert profiles from data/profiles
+# `basalt serve` runs the Python server from the directory above bin/
 
 # The standard benchmark: a host-only program that drives the engine over its stdin/stdout protocol.
 # The commit stamp is refreshed on every build (not only at configure time), by a target that rewrites the header
@@ -92,11 +87,11 @@ add_custom_target(git_stamp
 execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${_git_stamp}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/git_stamp.cmake)
 # the engine driven as a child process and the report logic, used by basalt-bench
-add_library(engine_session STATIC src/program/engine_session.cpp src/program/load_summary.cpp src/program/auto_plan.cpp src/program/community_row.cpp src/program/model_registry.cpp src/program/host_rates.cpp
-            src/program/gpu_select.cpp src/program/image_loan.cpp)
+add_library(engine_session STATIC src/program/engine_session.cpp src/program/load_summary.cpp src/program/community_row.cpp src/program/model_registry.cpp src/program/host_rates.cpp
+            src/program/gpu_select.cpp)
 target_include_directories(engine_session PUBLIC include)
 find_package(Threads REQUIRED)
-target_link_libraries(engine_session PUBLIC platform model_file kernels_cpu Threads::Threads)   # the pool's sizing rule (auto_pool_workers)
+target_link_libraries(engine_session PUBLIC platform model_file Threads::Threads)
 # the flight recorder over the trace rings (trace_recorder.hpp): its thread and its JSON dumps (CPU only)
 add_library(trace_recorder STATIC src/core/trace_recorder.cpp)
 target_include_directories(trace_recorder PUBLIC include)
@@ -114,19 +109,14 @@ target_link_libraries(grammar PRIVATE warnings)
 
 # the C++ byte-level BPE tokenizer the engine runs on request text (CPU only)
 add_library(tokenizer STATIC src/program/tokenizer/bpe.cpp
-            src/program/tokenizer/unicode_flags.cpp src/program/tokenizer/pretok_qwen35.cpp
-            src/program/tokenizer/pretok_glm4.cpp src/program/tokenizer/pretok_cased.cpp)
+            src/program/tokenizer/unicode_flags.cpp
+            src/program/tokenizer/pretok_cased.cpp)
 target_include_directories(tokenizer PUBLIC include PRIVATE src/program/tokenizer)
 target_link_libraries(tokenizer PRIVATE warnings)
 if(BUILD_TESTING)
   # built from the tokenizer sources with the standard library range checks on, so an out-of-range index aborts the test
   add_executable(tokenizer_test tests/program/tokenizer_test.cpp src/program/tokenizer/bpe.cpp
-                 src/program/tokenizer/pretok_qwen35.cpp src/program/tokenizer/pretok_glm4.cpp
                  src/program/tokenizer/pretok_cased.cpp src/program/tokenizer/unicode_flags.cpp)
-  if(BASALT_MODEL_DEEPSEEK41)
-    target_sources(tokenizer_test PRIVATE src/models/deepseek41/tokenizer/pretok_joyai.cpp)
-    target_compile_definitions(tokenizer_test PRIVATE BASALT_MODEL_DEEPSEEK41)
-  endif()
   target_include_directories(tokenizer_test PRIVATE include src src/program/tokenizer)
   target_compile_definitions(tokenizer_test PRIVATE _GLIBCXX_ASSERTIONS)
   target_link_libraries(tokenizer_test PRIVATE warnings)
@@ -146,15 +136,21 @@ add_library(basalt_bench_objects OBJECT src/program/bench_main.cpp src/program/b
 add_executable(basalt-bench)
 target_link_libraries(basalt-bench PRIVATE basalt_bench_objects)
 basalt_ship_to_bin(basalt-bench)
-# the image encoder sidecar, bin/basalt-vision (its own project, built with this one)
-add_subdirectory(tools/vision)
-if(BASALT_MODEL_QWEN4EXP)
-target_link_libraries(model_qwen4exp PUBLIC vision_cuda)
+# the host half of vision: image and video preprocessing, FFmpeg loaded at run time (the encoder is the model's own)
+add_library(vision_core STATIC src/vision/preprocess.cpp src/vision/preprocess_avx2.cpp src/vision/ffmpeg_api.cpp
+            src/vision/video.cpp)
+target_include_directories(vision_core PUBLIC include PRIVATE src/vision)
+target_link_libraries(vision_core PUBLIC model_file platform Threads::Threads)
+if(BASALT_ARM64)
+  basalt_drop_sources(vision_core "preprocess_avx2\\.cpp$")   # preprocess uses its scalar path on Arm64
+elseif(MSVC)
+  # the AVX2 bicubic resampler is only called after a run-time CPU check
+  set_source_files_properties(src/vision/preprocess_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+else()
+  # the same; -mno-avx512f keeps the file below EVEX when a global -march=native enabled AVX-512
+  set_source_files_properties(src/vision/preprocess_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c;-mno-avx512f")
 endif()
 target_link_libraries(serve_shared PUBLIC vision_core)
-if(BASALT_MODEL_QWEN35 OR BASALT_MODEL_QWEN35MOE)
-  target_link_libraries(dense PUBLIC vision_cuda)
-endif()
 if(BUILD_TESTING)
   # the host half of the vision library needs no GPU: the decode guard is checked here
   add_executable(vision_preprocess_test tests/vision/preprocess_limit_test.cpp)
@@ -165,16 +161,6 @@ if(BUILD_TESTING)
   target_include_directories(vision_resize_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vision)
   target_link_libraries(vision_resize_test PRIVATE vision_core warnings)
   basalt_cpu_test(NAME vision_resize_test COMMAND vision_resize_test)
-  # the CPU vision encoder GEMM (bf16 and fp32 weights): bit-exact 8-lane reference, edge shapes, and invariants
-  add_executable(vision_gemm_cpu_test tests/vision/gemm_cpu_test.cpp)
-  target_include_directories(vision_gemm_cpu_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vision)
-  target_link_libraries(vision_gemm_cpu_test PRIVATE vision_core warnings)
-  basalt_cpu_test(NAME vision_gemm_cpu_test COMMAND vision_gemm_cpu_test)
-  if(BASALT_MODEL_HY4FLASH)
-    basalt_gpu_test(NAME hy4_encoder_parity COMMAND hy4_encoder_parity)
-  endif()
-  basalt_gpu_test(NAME cls_encoder_parity COMMAND cls_encoder_parity)
-  basalt_gpu_test(NAME pool_encoder_parity COMMAND pool_encoder_parity)
   # FFmpeg found at run time, or the reason it is not (any machine: CI has no FFmpeg)
   add_executable(ffmpeg_load_test tests/vision/ffmpeg_load_test.cpp)
   target_link_libraries(ffmpeg_load_test PRIVATE vision_core warnings)
@@ -186,10 +172,6 @@ if(BUILD_TESTING)
   target_link_libraries(video_test PRIVATE vision_core warnings)
   basalt_embed_manifest(video_test)
   basalt_cpu_test(NAME video_test COMMAND video_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/video/synth.mp4)
-  # a prompt's rotary positions with pictures and video groups against the reference's get_rope_index
-  add_executable(mrope_positions_test tests/vision/mrope_positions_test.cpp)
-  target_link_libraries(mrope_positions_test PRIVATE vision_core warnings)
-  basalt_cpu_test(NAME mrope_positions_test COMMAND mrope_positions_test)
   # the hand-declared FFmpeg ABI against FFmpeg's own headers, where this machine has them (nothing is linked)
   find_path(BASALT_FFMPEG_HEADERS libavformat/avformat.h)
   if(BASALT_FFMPEG_HEADERS)

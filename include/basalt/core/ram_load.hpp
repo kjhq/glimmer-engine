@@ -72,8 +72,9 @@ RamPin pin_ram(const RamAllocation& allocation, const std::vector<uint64_t>& bou
                const uint8_t** device = nullptr);
 std::vector<RamPin> pin_ram_spans(const std::vector<RamAllocation>& allocations, bool mapped);
 
-/// Keeps [base, base + bytes) of backed host memory that the CPU reads (an n-gram table: RamTable) in physical memory. Where the driver's registration is unbounded it page-locks the range, which no locked-memory limit
-/// of the process caps; where registration draws on an adapter's shared-memory budget, which the expert tiers are
+/// Keeps [base, base + bytes) of backed host memory that the CPU reads in physical memory. Where the driver's registration
+/// is unbounded it page-locks the range, which no locked-memory limit
+/// of the process caps; where registration draws on an adapter's shared-memory budget, which other holds are
 /// sized against, the working set holds it. Call it on a thread whose current device is the main card, before
 /// anything is sized from that card's free memory: a registration takes pin_mapping_bytes on every card. False when
 /// the range is not held, with the refusal in `note`.

@@ -7,9 +7,6 @@
 #include "basalt/core/loader.hpp"
 
 #include "basalt/core/load_progress.hpp"
-#include "basalt/core/mapped_table.hpp"
-#include "basalt/core/ram_table.hpp"
-#include "basalt/core/shared_ram.hpp"
 #include "basalt/log.hpp"
 
 #include "basalt/kernels/f16_bits.hpp"
@@ -159,71 +156,6 @@ void shares_by_target() {
     const std::vector<std::pair<std::string, uint64_t>> parts = {{"cuda0", 300}, {"n-gram table", 8192}, {"ram", 1000}};
     check(named.counted_by_target(0) == parts, "parts: a named part is a share of its own, after the cards, as queued");
 }
-
-// A table kept whole in RAM: its memory is taken at open and reads as zeros, its bytes come with the plan's run.
-void ram_table(const TestFile& f) {
-    const uint64_t off = 4096 * 3, bytes = ((uint64_t) 5 << 20) + 1234;
-    RamTable table;
-    LoadPlan plan;
-    std::string err;
-    check(table.open(f.path, off, bytes, RamTable::kNgramPart, plan, err), "ram table: open");
-    check(table.data() != nullptr && table.bytes() == bytes, "ram table: the memory is taken at open");
-    bool zeros = table.data() != nullptr;
-    for (uint64_t i = 0; zeros && i < bytes; i += 997) zeros = table.data()[i] == 0;
-    check(zeros, "ram table: reads as zeros before the pass");
-    check(plan.counted() == bytes && plan.counted_by_target(0) ==
-              std::vector<std::pair<std::string, uint64_t>>{{RamTable::kNgramPart, bytes}},
-          "ram table: its bytes are a part of the plan under its own name");
-    Loader loader;
-    check(loader.run(plan, err), "ram table: the plan's run");
-    check(table.data() != nullptr && std::memcmp(table.data(), f.bytes.data() + off, (size_t) bytes) == 0,
-          "ram table: the file's bytes after the pass");
-    check(table.held() || table.device() == nullptr, "ram table: no device address without the driver's hold");
-    table.close();
-    check(table.data() == nullptr && table.bytes() == 0 && !table.held(), "ram table: closed");
-    LoadPlan none;
-    check(table.open(f.path, off, 0, RamTable::kNgramPart, none, err) && table.data() == nullptr && none.empty(),
-          "ram table: no bytes, no memory and nothing queued");
-    check(!table.open(f.path, f.bytes.size() - 10, 11, RamTable::kNgramPart, none, err) && !err.empty(),
-          "ram table: a range past the end of the file is refused");
-}
-
-// Two replicas sharing one RAM table via a share group: owner reads once, attacher skips the read and sees identical bytes.
-void ram_table_shared(const TestFile& f) {
-    const uint64_t off = 4096 * 2, bytes = ((uint64_t) 4 << 20) + 777;
-    const std::string group = "loader-test-share-" + std::to_string((unsigned long long) (uintptr_t) &f);
-    RamTable owner;
-    LoadPlan owner_plan;
-    std::string err;
-    check(owner.open_shared(f.path, off, bytes, RamTable::kNgramPart, owner_plan, group, err),
-          "ram table shared: owner open");
-    check(!owner.attached() && owner_plan.counted() == bytes,
-          "ram table shared: owner queues the file read");
-
-    RamTable attacher;
-    LoadPlan attach_plan;
-    std::string attach_err;
-    bool attach_ok = false;
-    std::thread t([&] {
-        attach_ok = attacher.open_shared(f.path, off, bytes, RamTable::kNgramPart, attach_plan, group, attach_err,
-                                         /*defer_attach=*/true);
-    });
-
-    Loader loader;
-    check(loader.run(owner_plan, err), "ram table shared: owner load run");
-    t.join();
-    check(attach_ok, "ram table shared: attacher open");
-    check(!attacher.attached(), "ram table shared: attacher is pending until awaited");
-    check(attacher.await_ready(attach_err), "ram table shared: attacher await");
-    check(attacher.attached() && attach_plan.empty() && attach_plan.counted() == 0,
-          "ram table shared: attacher queues no duplicate read");
-    check(attacher.data() != nullptr && attacher.bytes() == bytes &&
-              std::memcmp(attacher.data(), f.bytes.data() + off, (size_t) bytes) == 0,
-          "ram table shared: attacher reads the exact file bytes");
-    attacher.close();
-    owner.close();
-}
-
 
 void conversions(const TestFile& f) {
     const uint64_t n = 4096 * 5 + 8;   // elements: whole, at an odd file offset
@@ -600,58 +532,6 @@ void steps(const TestFile& f) {
     }
 }
 
-void shared_ram_region() {
-    using basalt::core::SharedRamRegion;
-    const std::string group = "loader_test_sr_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-    const std::string key = SharedRamRegion::make_key(group, "tst", 0x123456789abcdef0ull);
-    constexpr uint64_t kCap = 4ull << 20;
-
-    SharedRamRegion owner;
-    check(owner.open(key, kCap, "test region") && owner.valid() && owner.is_owner() && owner.capacity() == kCap,
-          "SharedRamRegion owner open");
-    if (!owner.valid()) return;
-    std::memset(owner.data(), 0x5A, 4096);
-    owner.data()[kCap - 1] = 0xA5;
-
-    // Attacher waits until owner calls mark_ready(), then sees identical bytes.
-    std::atomic<bool> attach_ok{false};
-    std::atomic<bool> attach_is_owner{true};
-    std::atomic<bool> attach_bytes_ok{false};
-    std::thread attacher_thread([&] {
-        SharedRamRegion att;
-        if (att.open(key, kCap, "test region")) {
-            attach_ok.store(true);
-            attach_is_owner.store(att.is_owner());
-            attach_bytes_ok.store(att.data()[0] == 0x5A && att.data()[4095] == 0x5A && att.data()[kCap - 1] == 0xA5);
-            att.close();
-        }
-    });
-    std::this_thread::sleep_for(std::chrono::milliseconds(40));
-    owner.mark_ready();
-    attacher_thread.join();
-    check(attach_ok.load() && !attach_is_owner.load() && attach_bytes_ok.load(),
-          "SharedRamRegion attacher waits for mark_ready and shares pages");
-
-    // Mismatched capacity must be rejected cleanly.
-    SharedRamRegion bad_cap;
-    check(!bad_cap.open(key, kCap + 4096, "test region"), "SharedRamRegion rejects mismatched capacity");
-    owner.close();
-
-    // Owner closing before mark_ready() must wake and fail waiting attacher cleanly.
-    const std::string fail_key = SharedRamRegion::make_key(group, "tst", 0xfedcba9876543210ull);
-    SharedRamRegion abort_owner;
-    check(abort_owner.open(fail_key, kCap, "abort region") && abort_owner.is_owner(), "SharedRamRegion abort owner open");
-    std::atomic<bool> abort_att_res{true};
-    std::thread abort_att([&] {
-        SharedRamRegion att;
-        abort_att_res.store(att.open(fail_key, kCap, "abort region"));
-    });
-    std::this_thread::sleep_for(std::chrono::milliseconds(40));
-    abort_owner.close();
-    abort_att.join();
-    check(!abort_att_res.load(), "SharedRamRegion attacher fails cleanly when owner closes before mark_ready");
-}
-
 void descriptor(const TestFile& f) {
     const int fd = basalt::platform::open_fd_utf8(f.path);
     check(fd >= 0, "open descriptor");
@@ -699,9 +579,6 @@ int main() {
     host_ranges(f, 8);
     coalescing(f);
     shares_by_target();
-    ram_table(f);
-    ram_table_shared(f);
-    shared_ram_region();
     conversions(f);
     bf16_blocks(Conv::Bf16ToQ8_0);
     bf16_blocks(Conv::Bf16ToQ4_0);

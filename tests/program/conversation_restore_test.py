@@ -20,12 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 TOKENS = 48
 
 
-def default_fixtures(model: str) -> Path:
-    base = ROOT / "data" / "bench"
-    low = Path(model).name.lower()
-    if "inkling" in low and (base / "inkling2" / "conv.ids").is_file():
-        return base / "inkling2"
-    return base
+def default_fixtures() -> Path:
+    return ROOT / "data" / "bench" / "museglimmer"
 
 
 def fixture(fixtures: Path, name: str) -> list[int]:
@@ -93,7 +89,7 @@ def main() -> int:
     args, extra = ap.parse_known_args()
     if extra and extra[0] == "--":
         extra = extra[1:]
-    fixtures = Path(args.fixtures) if args.fixtures else default_fixtures(args.model)
+    fixtures = Path(args.fixtures) if args.fixtures else default_fixtures()
     a = fixture(fixtures, "conv")[:300]
     b = fixture(fixtures, "prose")[:300]
     question = fixture(fixtures, "struct")[:40]

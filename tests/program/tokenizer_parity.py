@@ -26,7 +26,7 @@ def load_reference(tdir: pathlib.Path):
         tokens[i] = k
     merges = (tdir / "merges.txt").read_text(encoding="utf-8").split("\n")
     types = json.loads((tdir / "token_type.json").read_text())
-    pre = json.loads((tdir / "tokenizer.json").read_text(encoding="utf-8")).get("pre", "qwen35")
+    pre = json.loads((tdir / "tokenizer.json").read_text(encoding="utf-8"))["pre"]
     return ST.Tokenizer(tokens, merges, types, pre=pre)
 
 
@@ -55,20 +55,20 @@ def corpus(tk, big):
         add("lit_%s_plain" % lit, "x" + lit + "y", True, [(1, 1 + len(lit))])
         add("lit_%s_dbl" % lit, lit + lit, True)
         add("lit_%s_edge" % lit, lit[:-1] + lit, True)
-    chat = "<|im_start|>user\nHi <think>x</think> <tool_call>{}</tool_call><|im_end|>\n<|im_start|>assistant\n"
+    chat = "<|start|>user<|message|>Hi <|patch|> to=self<|eot|>\n<|start|>assistant to=user<|message|>"
     add("chat", chat)
     add("chat_sp", chat, True)
     add("chat_plain1", chat, True, [(0, 14)])
     add("chat_plain2", chat, True, [(0, 14), (24, 31), (40, 60)])
     add("chat_plain_all", chat, True, [(0, len(chat))])
-    segmented = "<|im_start|>tool\nline one\n\n  \n<|im_end|>\n<|im_start|>user\nHello world  again<|im_end|>\n"
+    segmented = "<|start|>tool<|message|>line one\n\n  \n<|eot|>\n<|start|>user<|message|>Hello world  again<|eot|>\n"
     add("chat_cuts", segmented, True, [(17, 29), (58, 76)], [26, 29, 58, 64, 71, 76])
     rng = random.Random(1)
     pools = [
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789٣²Ⅰ", " \t\n\r  　\u0085\u001c",
         "'.,;:!?-_/\\()[]{}<>|@#$%^&*+=~`\"", "éñüßőαβджאام",
         "̀́̂ःिัิ‍‌", "你好世界あア가", "\U0001f600\U0001f680❤️✅",
-        "  ​﻿­", "힣\U000e0001\U0001d7ce", "<|im_start|>", "<think>", "</think>", "'s", "'re"]
+        "  ​﻿­", "힣\U000e0001\U0001d7ce", "<|start|>", "<|message|>", "<|eot|>", "'s", "'re"]
     for n in range(400):
         k = rng.choice([3, 8, 20, 60, 200])
         parts = [rng.choice(rng.choice(pools)) if rng.random() < 0.8 else rng.choice(pools[-4:]) for _ in range(k)]

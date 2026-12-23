@@ -9,8 +9,6 @@
 #include "basalt/kernels/cpu/pool.hpp"
 #include "basalt/model/flag_defaults.hpp"
 #include "basalt/model/multi_gpu.hpp"
-#include "basalt/model/rope_flags.hpp"
-#include "basalt/model/route_flags.hpp"
 #include "basalt/platform/memory.hpp"
 #include "basalt/program/gpu_select.hpp"
 
@@ -40,15 +38,9 @@ struct CommonOptions {
     float temperature = (float) model::flag_default::temperature;
     /// The files the source tensors are read from: the model file, which serves them as a GGUF.
     std::vector<std::string> native_shards;
-    int pool_workers = model::flag_default::pool_workers;   ///< >0 = the user's worker count; otherwise the start-up pick
-    /// The pool's core layout; the start-up pick unless given
+    int pool_workers = model::flag_default::pool_workers;
     basalt::kernels::cpu::PoolAffinity pool_affinity = basalt::kernels::cpu::PoolAffinity::Auto;
-    /// CS-T `--resident-budget-gib N`: the resident mode with a RAM budget - the N GiB of experts the GPU cache does
-    /// not hold that the expert profile ranks hottest are copied into RAM, the rest are read from the files in place
-    /// (the GGUF shards when the model file has no experts section).  0 = the whole complement (--resident-experts).
     uint64_t resident_budget = 0;
-    /// Slots of VRAM-resident experts.  **0 = off, and off is the default.**  Switching the cache on moves work off the
-    /// CPU pool (the model's hit kernel).
     int expert_cache = model::flag_default::expert_cache;
     /// Multi-GPU: the VRAM a card after the main one leaves free
     int peer_reserve_mib = model::flag_default::peer_reserve_mib;
@@ -57,26 +49,11 @@ struct CommonOptions {
     int peer_reserve_for(size_t peer) const {
         return peer < peer_reserves_mib.size() ? peer_reserves_mib[peer] : peer_reserve_mib;
     }
-    bool no_prompt_skip = false;  ///< --no-prompt-skip: every prompt row through every layer
     std::string kv;               ///< --kv: the KV storage, as each model names it (empty: the model's default)
-    /// --rope-scaling, --rope-scale, --yarn-* ...: taken by the models that extend their context (basalt/model/rope_flags.hpp)
-    basalt::model::RopeFlags rope;
-    /// --route-tail-skip, --route-prior: taken by the mixture-of-experts models (basalt/model/route_flags.hpp)
-    basalt::model::RouteFlags route;
-    /// --kv-resident N: K/V streaming, N cells of each attention layer in VRAM and the rest in page-locked RAM (0: all in
-    /// VRAM), for the models that take it
-    int64_t kv_resident = model::flag_default::kv_resident;
-    /// --ple-io direct|ram: how the n-gram table is read (direct = unbuffered SSD reads, ram = memory-mapped in RAM),
-    /// for the models with an n-gram table
-    std::string ple_io = model::flag_default::ple_io;
-    int64_t engram_cache_rows = model::flag_default::ple_row_cache;
-    bool ple_io_given = false;        ///< Explicit --ple-io suppresses automatic selection.
-    int diag_rows = model::flag_default::diag_rows;
     /// --diag-gpu-cut N: diagnostic, a two-card split's second card from layer N on, whatever the shares give (0: off)
     int diag_gpu_cut = model::flag_default::diag_gpu_cut;
-    /// The engine's expert profile for the model (--expert-profile, else data/profiles/<key>.prof, cli::profile_key),
-    /// or the --expert-profile-save file a start places from; empty means none.  A profile decides residency by routing
-    /// frequency instead of by first use.
+    /// --expert-profile, --expert-cache, --resident-budget-gib, --pool-*, --peer-reserve-mib and --diag-tier-*: read and
+    /// checked so that upstream command lines still start, and used by nothing: the engine's model has no experts.
     std::string expert_profile;
     /// --vram-reserve-mib: the VRAM the main card leaves free, read once --vram-reserve-mib is given; unset, each model
     /// takes its own default (models/vram_reserve.hpp).
@@ -128,28 +105,22 @@ struct CommonOptions {
     int quality_window = 1;            ///< the widest window the gate scores on this model (0: as the request asks)
     int plan_spec = 0;                 ///< the verify window this start would run, for --gpu-plan (0: plain decode)
     /// Speculative decoding with a verify window of this many tokens (the last accepted token and spec-1 drafts);
-    /// 0 = plain decode.  `spec_oracle` drafts from a token file (the expected continuation, for the exactness test).
+    /// 0 = plain decode.
     int spec = model::flag_default::spec;
     bool spec_given = false;           ///< --spec on the command line
     /// The suffix drafter (prompt lookup): when the text being written repeats an earlier stretch of the context (code
     /// edits, quoted input, tool-call JSON) by at least this many tokens, a window may hold what followed it there instead
-    /// of the drafter's drafts, where the draft policy expects it to pay (basalt/spec/draft_policy.hpp).  Read by the models
-    /// that take --suffix-draft; 0 = the drafter only.
-    int suffix_draft = model::flag_default::suffix_draft;
-    /// The MTP's own window cap (0 = --spec): with --spec 6 --mtp-max-t 4 the long windows come from suffix matches.
-    /// Read by the models with an MTP; the serve INFO line reports it for every model.
-    int mtp_max_t = model::flag_default::mtp_max_t;
+    /// of the drafter's drafts, where the draft policy expects it to pay (basalt/spec/draft_policy.hpp), on a session that
+    /// takes such drafts; 0 = the drafter only.
+    int suffix_draft = 3;
+    /// The drafter's own window cap (0 = --spec), which the serve INFO line reports.
+    int mtp_max_t = 0;
     /// --reproducible: the decisions that otherwise follow measured times (the draft policy's window costs, the batch
     /// rounds' arms, the adaptive tier's steps, the prompt split's cut, the link speed the expert split plans with) use
     /// fixed costs, so greedy requests replayed one at a time repeat their text and expert placement.  For benchmarks.
     bool reproducible = false;
-    std::string spec_oracle;
-    int draft_experts = model::flag_default::draft_experts;   ///< --draft-experts N: the drafter's routed experts each stage keeps (0: all)
-    int drafter_device = model::flag_default::diag_drafter_gpu;   ///< --diag-drafter-gpu N: the CUDA device it runs on (-1: the main card)
-    bool diag_teacher = false;         ///< --diag-teacher: --spec-oracle's tokens go on whatever the picks
     bool diag_tier_frozen = false;     ///< --diag-tier-frozen: the VRAM tier keeps what it holds
     bool diag_sleep_refuse = false;    ///< --diag-sleep-refuse: a SLEEP is refused after the peer tiers sleep
-    std::string diag_dump;                 ///< --diag-dump DIR: a model's per-layer tensors, off by default
     /// --diag-tier-ram / --diag-tier-vram: fixed expert-tier sizes
     int diag_tier_ram = model::flag_default::diag_tier_ram, diag_tier_vram = model::flag_default::diag_tier_vram;
     bool diag_serial_prompt = false;       ///< --diag-serial-prompt: an adapter model reads its prompt one decode step at a time

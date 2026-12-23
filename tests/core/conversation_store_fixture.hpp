@@ -2,7 +2,6 @@
 #pragma once
 
 #include "basalt/core/conversation_store.hpp"
-#include "basalt/models/qwen4exp/kernels/qsa.hpp"
 #include "basalt/platform/file.hpp"
 #include "basalt/platform/system.hpp"
 
@@ -75,6 +74,7 @@ inline ConversationCheckpoint state(const std::vector<int32_t>& ids, size_t len)
 }
 
 constexpr int64_t kPage = 64, kHeads = 2, kDim = 128, kIdx = 128;
+constexpr int64_t kIdxBlock = 4;   // cells per pooled row
 
 inline ConversationKv kv_layer(int64_t tokens, bool index) {
     ConversationKv k;
@@ -84,7 +84,7 @@ inline ConversationKv kv_layer(int64_t tokens, bool index) {
     k.head_dim = kDim;
     k.page_size = kPage;
     k.idx_dim = kIdx;
-    k.pooled_rows = index ? tokens / basalt::kernels::qsa_real_shapes().idx_block + 1 : 0;
+    k.pooled_rows = index ? tokens / kIdxBlock + 1 : 0;
     fill(k.k, (size_t) (k.cells * kHeads * kDim));
     fill(k.v, (size_t) (k.cells * kHeads * kDim));
     fill(k.k_scale, (size_t) (k.cells * kHeads * 4));
@@ -139,7 +139,7 @@ inline void check_cut(const SavedConversation& got, const SavedConversation& src
         CHECK(k.k.size() == (size_t) (k.cells * kHeads * kDim) && prefix_of(k.k, src.kv[i].k));
         CHECK(k.v.size() == (size_t) (k.cells * kHeads * kDim) && prefix_of(k.v, src.kv[i].v));
         CHECK(prefix_of(k.k_scale, src.kv[i].k_scale) && prefix_of(k.v_scale, src.kv[i].v_scale));
-        const int64_t rows = src.kv[i].pooled_rows > 0 ? at / basalt::kernels::qsa_real_shapes().idx_block + 1 : 0;
+        const int64_t rows = src.kv[i].pooled_rows > 0 ? at / kIdxBlock + 1 : 0;
         CHECK(k.pooled_rows == rows && k.pooled.size() == (size_t) (rows * kIdx * 4) && prefix_of(k.pooled, src.kv[i].pooled));
     }
     // the chain: the root, then the state at the match once more when it is a checkpoint
@@ -244,7 +244,7 @@ inline std::vector<std::string> files_of(const std::string& dir, char kind) {
 
 // the stores of these cases index pooled rows as kv_layer makes them
 struct Store : ConversationStore {
-    Store() { set_row_cells(basalt::kernels::qsa_real_shapes().idx_block); }
+    Store() { set_row_cells(kIdxBlock); }
 };
 
 // conversations of every stored shape: {tokens, checkpoints, a live state of this size or the usual one}

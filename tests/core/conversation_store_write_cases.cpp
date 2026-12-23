@@ -663,7 +663,7 @@ void same_name_again(const std::string& dir, uint64_t id) {
         // buffers; a whole read takes the K/V beside them
         const uint64_t live = x.live.state_a.size() + x.live.state_b.size() + x.live.state_c.size() +
                               x.live.state_d.size() + x.live.state_e.size();
-        const uint64_t cells = ids.size() + 4, rows = cells / basalt::kernels::qsa_real_shapes().idx_block + 1;
+        const uint64_t cells = ids.size() + 4, rows = cells / kIdxBlock + 1;
         uint64_t kv_bytes = 0;
         for (const ConversationKv& k : got.kv)
             kv_bytes += cells * (uint64_t) (2 * kHeads * kDim + 2 * kHeads * 4) +

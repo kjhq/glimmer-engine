@@ -4,14 +4,13 @@
 //   native_mmvq 46 / 30   every output against the double-precision sum of the exact weight values times the exact Q8_1
 //                         values the GPU quantized (tolerance: fp32 accumulation, 2^-20 of the sum of magnitudes); every
 //                         column of a T-column call bitwise equal to its single-column call, T from 1 to 40
-//   prefill::mmq 46       MMQ's MXFP8 product (prefill/moe_mxfp8.hpp's GEMM) against the double-precision sum over the
+//   prefill::mxfp8        the prompt path's MXFP8 product (prefill/moe_mxfp8.hpp's GEMM) against the double-precision sum over the
 //                         activation planes the GPU wrote, decoded (bound: one fp32 rounding per 128-value K step); quantize's row map; the clamped SwiGLU's planes
 //                         against the SwiGLU of the rows, within E4M3's rounding
 //
 //     build/mmvq_mx_parity [--bench]    --bench: decode GB/s (one and eight columns) and prompt TFLOPS at the model's shapes
 #include "basalt/kernels/native_mmvq.hpp"
 #include "basalt/kernels/pdl.hpp"
-#include "basalt/prefill/moe_mmq.hpp"
 #include "basalt/prefill/moe_mxfp8.hpp"
 
 #include <cuda_fp16.h>
@@ -31,7 +30,7 @@
 
 namespace {
 
-namespace mmq = basalt::prefill::mmq;
+namespace mx = basalt::prefill::mxfp8;
 using basalt::kernels::native_mmvq;
 using basalt::kernels::native_mxfp8_mmvq_grouped;
 using basalt::kernels::native_mxfp8_mmvq_pair;
@@ -462,10 +461,10 @@ void grouped_case(int n_groups, int n_out, int n_in, int max_cols, bool bench) {
     cudaStreamDestroy(s);
 }
 
-// --------------------------------------------------------------------------- prefill::mmq 46
+// --------------------------------------------------------------------------- prefill::mxfp8
 size_t scale_off(int64_t rows, int64_t cols) { return ((size_t) rows * cols + 15) & ~(size_t) 15; }
 
-void mmq_case(int rows, int cols, int T, bool bench) {
+void prompt_case(int rows, int cols, int T, bool bench) {
     const Matrix m = make_matrix(46, rows, cols, 11 + rows);
     std::mt19937 rng(5);
     std::normal_distribution<float> nd(0.0f, 1.0f);
@@ -476,7 +475,7 @@ void mmq_case(int rows, int cols, int T, bool bench) {
     uint8_t* d_w = dev(m.bytes);
     float* d_x = dev(x);
     int32_t *d_ident = dev(ident), *d_rev = dev(rev), *d_bounds = dev(bounds);
-    const size_t qb = mmq::q8_bytes(T, cols);
+    const size_t qb = mx::act_bytes(T, cols);
     void *d_q = nullptr, *d_q2 = nullptr;
     ck(cudaMalloc(&d_q, qb), "malloc q");
     ck(cudaMalloc(&d_q2, qb), "malloc q2");
@@ -485,36 +484,36 @@ void mmq_case(int rows, int cols, int T, bool bench) {
     cudaStream_t s;
     ck(cudaStreamCreate(&s), "stream");
     char what[160];
-    check(mmq::supported(46) && mmq::fits(46, rows) && qb >= basalt::prefill::mxfp8::act_bytes(T, cols),
-          "mmq: MXFP8 supported, fits, q8 buffers hold its planes");
-    mmq::quantize(d_x, nullptr, d_q, 46, cols, cols, T, s);
-    mmq::quantize(d_x, d_rev, d_q2, 46, cols, cols, T, s);
+    mx::quantize_rows(d_x, nullptr, T, cols, cols, d_q, s);
+    mx::quantize_rows(d_x, d_rev, T, cols, cols, d_q2, s);
     ck(cudaStreamSynchronize(s), "quantize");
-    const std::vector<uint8_t> act = host((const uint8_t*) d_q, basalt::prefill::mxfp8::act_bytes(T, cols));
-    const std::vector<uint8_t> act2 = host((const uint8_t*) d_q2, basalt::prefill::mxfp8::act_bytes(T, cols));
+    const std::vector<uint8_t> act = host((const uint8_t*) d_q, mx::act_bytes(T, cols));
+    const std::vector<uint8_t> act2 = host((const uint8_t*) d_q2, mx::act_bytes(T, cols));
     const uint8_t* sc = act.data() + scale_off(T, cols);
     const uint8_t* sc2 = act2.data() + scale_off(T, cols);
     bool mapped = true;
     for (int r = 0; r < T && mapped; ++r)
         mapped = std::memcmp(act2.data() + (size_t) r * cols, act.data() + (size_t) rev[r] * cols, cols) == 0 &&
                  std::memcmp(sc2 + (size_t) r * (cols / 32), sc + (size_t) rev[r] * (cols / 32), cols / 32) == 0;
-    check(mapped, "mmq quantize: row r of the planes is row ids[r] of x");
-    mmq::Context ctx;
-    mmq::Product p;
-    p.w = d_w;
-    p.type = 46;
+    check(mapped, "prompt quantize: row r of the planes is row ids[r] of x");
+    int32_t* d_blk = nullptr;
+    ck(cudaMalloc(&d_blk, 2 * sizeof(int32_t)), "malloc blocks");
+    mx::plan_blocks(d_bounds, 1, d_blk, s);
+    mx::Product p;
+    p.base = d_w;
+    p.stride = m.bytes.size();
     p.w_rows = rows;
     p.w_cols = cols;
-    p.expert_bytes = m.bytes.size();
     p.n = 1;
-    p.xq = d_q;
+    p.act = d_q;
+    p.act_rows = T;
     p.bounds = d_bounds;
     p.ids = d_ident;
-    p.total_rows = T;
-    p.max_rows = T;
+    p.blk_off = d_blk;
+    p.blocks = mx::max_blocks(T, 1);
     p.dst = d_y;
     p.ld_dst = rows;
-    ctx.run(p, s);
+    mx::run(p, s);
     ck(cudaStreamSynchronize(s), "run");
     const std::vector<float> y = host(d_y, (size_t) T * rows);
     double worst = 0.0;
@@ -532,7 +531,7 @@ void mmq_case(int rows, int cols, int T, bool bench) {
         }
     // fp32 accumulation once per 128-value K step of the GEMM: cols / 128 roundings of at most 2^-24 of the running sum
     const double tol = (cols / 128 + 1) * std::ldexp(1.0, -23);
-    std::snprintf(what, sizeof what, "mmq MXFP8 [%d x %d] x %d rows vs exact sums over its planes (worst %.2e, bound %.1e)",
+    std::snprintf(what, sizeof what, "prompt MXFP8 [%d x %d] x %d rows vs exact sums over its planes (worst %.2e, bound %.1e)",
                   rows, cols, T, worst, tol);
     check(worst < tol, what);
     // the clamped SwiGLU's planes: gate/up [T][2 cols] -> h [T][cols]
@@ -540,9 +539,9 @@ void mmq_case(int rows, int cols, int T, bool bench) {
     for (float& f : gu) f = 4.0f * nd(rng);
     float* d_gu = dev(gu);
     const float limit = 10.0f;
-    mmq::swiglu_clamped_quantize(d_gu, nullptr, d_q, 46, T, cols, limit, s);
+    mx::swiglu_clamped_quantize(d_gu, nullptr, T, cols, limit, d_q, s);
     ck(cudaStreamSynchronize(s), "swiglu");
-    const std::vector<uint8_t> hs = host((const uint8_t*) d_q, basalt::prefill::mxfp8::act_bytes(T, cols));
+    const std::vector<uint8_t> hs = host((const uint8_t*) d_q, mx::act_bytes(T, cols));
     double hw = 0.0;
     for (int t = 0; t < T; ++t)
         for (int k = 0; k < cols; ++k) {
@@ -553,12 +552,12 @@ void mmq_case(int rows, int cols, int T, bool bench) {
             const double got = e4m3(hs[(size_t) t * cols + k]) * sb;
             hw = std::max(hw, std::fabs(got - h) / (std::fabs(h) * 0.0625 + sb * std::ldexp(1.0, -9) + 1e-30));
         }
-    std::snprintf(what, sizeof what, "mmq MXFP8 clamped SwiGLU planes within E4M3 rounding of h (worst %.2f of it)", hw);
+    std::snprintf(what, sizeof what, "prompt MXFP8 clamped SwiGLU planes within E4M3 rounding of h (worst %.2f of it)", hw);
     check(hw <= 1.0001, what);
     if (bench) {
-        mmq::quantize(d_x, nullptr, d_q, 46, cols, cols, T, s);
-        const double sec = 1e-6 * cold_us([&] { ctx.run(p, s); }, s, 9);
-        std::printf("  bench mmq MXFP8 [%6d x %5d] x %5d rows  %8.1f us  %6.1f TFLOPS\n", rows, cols, T, sec * 1e6,
+        mx::quantize_rows(d_x, nullptr, T, cols, cols, d_q, s);
+        const double sec = 1e-6 * cold_us([&] { mx::run(p, s); }, s, 9);
+        std::printf("  bench prompt MXFP8 [%6d x %5d] x %5d rows  %8.1f us  %6.1f TFLOPS\n", rows, cols, T, sec * 1e6,
                     2.0 * T * rows * cols / sec / 1e12);
     }
     cudaFree(d_gu);
@@ -567,6 +566,7 @@ void mmq_case(int rows, int cols, int T, bool bench) {
     cudaFree(d_ident);
     cudaFree(d_rev);
     cudaFree(d_bounds);
+    cudaFree(d_blk);
     cudaFree(d_q);
     cudaFree(d_q2);
     cudaFree(d_y);
@@ -962,7 +962,7 @@ int main(int argc, char** argv) {
         native_case(make_matrix(46, 5120, 8192, 6), 1, true);
         native_case(make_matrix(46, 25600, 6144, 13), 1, true);  // multi-wave long-K (engram_kv shape)
         native_case(make_matrix(30, 129280, 5120, 7), 1, true);   // the output head
-        // Mistral 5 Nano's decode projections: gdp_in, gdp_out, shared up, shared down, sdsa qkv, dense up
+        // more decode projection shapes
         native_case(make_matrix(46, 18432, 3072, 14), 1, true);
         native_case(make_matrix(46, 3072, 1536, 15), 1, true);
         native_case(make_matrix(46, 4096, 3072, 16), 1, true);
@@ -972,13 +972,13 @@ int main(int argc, char** argv) {
         native_case(make_matrix(46, 4608, 3072, 18), 1, true);
         native_case(make_matrix(46, 12288, 3072, 19), 1, true);
     }
-    std::printf("prefill::mmq MXFP8 (FP8 block-scaled tensor cores, MXFP8 activations)\n");
-    mmq_case(1280, 5120, 300, false);
-    mmq_case(512, 2304, 77, false);
+    std::printf("prefill::mxfp8 (FP8 block-scaled tensor cores, MXFP8 activations)\n");
+    prompt_case(1280, 5120, 300, false);
+    prompt_case(512, 2304, 77, false);
     if (bench) {
-        mmq_case(1280, 5120, 4096, true);
-        mmq_case(5120, 8192, 4096, true);
-        mmq_case(32768, 1280, 4096, true);
+        prompt_case(1280, 5120, 4096, true);
+        prompt_case(5120, 8192, 4096, true);
+        prompt_case(32768, 1280, 4096, true);
     }
     std::printf("%s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

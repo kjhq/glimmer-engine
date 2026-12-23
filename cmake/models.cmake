@@ -1,19 +1,15 @@
-# The models a build contains. Adding a model is one word in BASALT_BUILTIN_MODELS plus its own library under
-# src/models/<arch> (named model_<arch>, in the namespace basalt::models::<arch>, with make_adapter()), gated by
-# `if(BASALT_MODEL_<ARCH>)`. A model left out is not compiled, not linked and not registered.
+# The model a build contains. This fork ships one: Muse Glimmer, its library under src/models/museglimmer (named
+# model_museglimmer, in the namespace basalt::models::museglimmer, with make_adapter()). The list form is upstream Basalt's.
 
 # Every model that ships: the architecture ids, as `general.architecture` names them.
-set(BASALT_BUILTIN_MODELS qwen4exp deepseek41 qwen35 qwen35moe hy4flash inkling2 ernie55 gemma4 glm5next mistral5 museglimmer)
+set(BASALT_BUILTIN_MODELS museglimmer)
 
-# BASALT_MODELS defaults to "all", which follows BASALT_BUILTIN_MODELS, so a build folder picks up a model added later. The
-# cache keeps the word, not the list: a list would stay in the folder and leave every newer model out. A folder that
-# already holds a value keeps it.
+# BASALT_MODELS stays for scripts that pass it: "all" (the default) and "museglimmer" name the same build.
 set(BASALT_MODELS all CACHE STRING
     "Models to build: all (the default), or a semicolon list from: ${BASALT_BUILTIN_MODELS}")
 string(REPLACE ";" ", " _basalt_valid "${BASALT_BUILTIN_MODELS}")
 if(NOT BASALT_MODELS)
-  message(FATAL_ERROR "BASALT_MODELS is empty: leave it out to build every model, or give a semicolon list from: "
-                      "${_basalt_valid} (quote the list, as in \"-DBASALT_MODELS=qwen4exp;deepseek41\")")
+  message(FATAL_ERROR "BASALT_MODELS is empty: leave it out, or give: ${_basalt_valid}")
 endif()
 # The resolved list, as a normal variable over the cache entry for the rest of the configure.
 if(BASALT_MODELS STREQUAL "all")
@@ -23,7 +19,8 @@ endif()
 list(REMOVE_DUPLICATES BASALT_MODELS)
 foreach(_m IN LISTS BASALT_MODELS)
   if(NOT _m IN_LIST BASALT_BUILTIN_MODELS)
-    message(FATAL_ERROR "BASALT_MODELS names '${_m}', which is not a Basalt model. Valid: all, ${_basalt_valid}")
+    message(FATAL_ERROR "BASALT_MODELS names '${_m}', which this fork does not build. Valid: all, ${_basalt_valid}. "
+                        "Upstream Basalt (github.com/jesdga95/basalt) has the other models")
   endif()
 endforeach()
 
@@ -44,6 +41,6 @@ foreach(_m IN LISTS BASALT_MODELS)
 endforeach()
 file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/builtin_models.inc CONTENT "${_basalt_registrations}" @ONLY)
 
-# The registry names the models in its error for a pack whose model this build left out.
+# The flag table's rows hold a bit per model in this order (src/model/flag_table.cpp).
 string(REPLACE ";" "," _basalt_known "${BASALT_BUILTIN_MODELS}")
 string(REPLACE ";" "," _basalt_built "${BASALT_MODELS}")

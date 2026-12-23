@@ -33,12 +33,8 @@ SKIPPED = 77
 BAD_LOG = re.compile(r"launch failure|not written to disk|could not be registered again|could not be captured")
 
 
-def default_fixtures(model: str) -> Path:
-    base = ROOT / "data" / "bench"
-    low = Path(model).name.lower()
-    if "inkling" in low and (base / "inkling2" / "conv.ids").is_file():
-        return base / "inkling2"
-    return base
+def default_fixtures() -> Path:
+    return ROOT / "data" / "bench" / "museglimmer"
 
 
 def fixture(fixtures: Path, name: str) -> list[int]:
@@ -124,7 +120,7 @@ def main() -> int:
     if not suspend.available():
         print("sleep_wake_test: SKIP (the driver cannot suspend a process here)")
         return SKIPPED
-    fixtures = Path(args.fixtures) if args.fixtures else default_fixtures(args.model)
+    fixtures = Path(args.fixtures) if args.fixtures else default_fixtures()
     names = ["conv", "prose", "struct"]
     question = fixture(fixtures, "struct")[:40]
     ok = True

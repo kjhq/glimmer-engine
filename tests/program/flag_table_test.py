@@ -24,18 +24,9 @@ CASES = [
     ("-", ["--max-context", "1.5"], 2, "--max-context needs an integer within range"),
     ("-", ["--max-running", "99999999999"], 2, "--max-running needs an integer within range"),  # an int's range
     ("-", ["--turn-token", "-1"], None, "turn_token=-1"),                             # negative is a number
-    ("qwen4exp", ["--rope-scale", "2.5"], None, "rope.scale=2.5"),                    # a finite number
-    ("qwen4exp", ["--rope-scale", "2.5x"], 2, "--rope-scale needs a finite number"),
-    ("qwen4exp", ["--rope-scale", "nan"], 2, "--rope-scale needs a finite number"),
     ("-", ["--expert-cache", "auto"], None, "expert_cache=-1"),                       # a custom flag's number
     ("-", ["--expert-cache", "12x"], 2, "--expert-cache needs an integer within range"),
-    ("qwen4exp", ["--prefill", "auto:16384x"], 2, "--prefill needs an integer within range"),
-    ("qwen4exp", ["--prefill", "4096"], None, "qwen4exp.prefill_chunk=4096"),
-    ("qwen4exp", ["--control-vector-layer-range", "4", "x"], 2, "--control-vector-layer-range needs an integer within range"),
-    ("qwen4exp", ["--cvec-dir", "single:x"], 2, "--cvec-dir needs an integer within range"),
     ("-", ["--prompt-cache", "-4"], None, "prompt_cache=0"),                          # raised to the flag's minimum
-    ("qwen4exp", ["--suffix-draft", "-3"], None, "suffix_draft=0"),                   # a minimum some models have
-    ("gemma4", ["--suffix-draft", "-3"], None, "suffix_draft=-3"),
     ("-", ["--conversation-cache-slots", "7"], None, "conversation_cache_slots=7"),   # a count: digits only
     ("-", ["--conversation-cache-slots", "7x"], 2, "--conversation-cache-slots needs a nonnegative integer within range"),
     ("-", ["--ram-reserve-mib", "9999999999999"], 2, "--ram-reserve-mib needs a nonnegative integer within range"),
@@ -52,31 +43,12 @@ CASES = [
     ("-", ["--gap-warnings=5"], None, "diag.gap_warnings_bar_ms=5"),                  # --flag=VALUE where the flag reads it
     ("-", ["--max-new=5"], 2, "unknown argument: --max-new=5"),
     ("-", ["-h"], 0, "basalt --model FILE.basalt"),
-    ("qwen4exp", ["--ple-io", "ram"], None, 'ple_io="ram"'),                          # a flag of some models
-    ("qwen4exp", [], None, "ple_io_given=false"),
-    ("qwen4exp", ["--ple-io", "direct"], None, "ple_io_given=true"),
-    ("qwen4exp", ["--ple-io", "ram"], None, "ple_io_given=true"),
-    ("gemma4", ["--ple-io", "ram"], 2, "unknown argument: --ple-io"),
-    ("-", ["--ple-io", "ram"], 2, "unknown argument: --ple-io"),
-    ("deepseek41", [], None, "engram_cache_rows=1048576"),
-    ("deepseek41", ["--ple-row-cache", "0"], None, "engram_cache_rows=0"),
-    ("deepseek41", ["--ple-row-cache", "4194304"], None, "engram_cache_rows=4194304"),
-    ("deepseek41", ["--ple-row-cache", "-1"], 2, "--ple-row-cache must fit"),
-    ("deepseek41", ["--ple-row-cache", "4294967296"], 2, "--ple-row-cache must fit"),
-    ("-", ["--ple-row-cache", "0"], 2, "unknown argument: --ple-row-cache"),
-    ("-", ["--max-running", "2"], None, "max_running=2"),                             # a flag of every model but two
-    ("qwen4exp", ["--prompt-cache-every", "2048"], None, "prompt_cache_every=2048"),  # a common option two models take
+    ("-", ["--max-running", "2"], None, "max_running=2"),                             # an int flag
     ("museglimmer", ["--prompt-cache-every", "2048"], None, "prompt_cache_every=2048"),
     ("museglimmer", [], None, "prompt_cache_every=0"),
-    ("gemma4", ["--prompt-cache-every", "2048"], 2, "unknown argument: --prompt-cache-every"),
-    ("ernie55", ["--max-running", "2"], 2, "unknown argument: --max-running"),
     ("-", ["--list-flags"], 2, "unknown argument: --list-flags"),                     # read before the flags, alone
     ("-", ["--max-new"], 2, "--max-new needs a value"),
 ]
-
-
-# a default in words that the parse does not hold: --prefill's is set once the flags are read, --drafter's is the pack's
-AFTER_THE_PARSE = {"prefill", "drafter"}
 
 
 def engine_table() -> dict:
@@ -106,7 +78,7 @@ def word_defaults(dump: str, env: dict) -> list[str]:
     wrong = []
     for key, entry in table.items():
         flag = entry.get("flag", {})
-        if not isinstance(flag.get("default"), str) or flag.get("type") == "string" or key in AFTER_THE_PARSE:
+        if not isinstance(flag.get("default"), str) or flag.get("type") == "string":
             continue
         arch = flag.get("models", ["-"])[0]
         runs = [subprocess.run([dump, arch, *words], capture_output=True, text=True, env=env, timeout=60)

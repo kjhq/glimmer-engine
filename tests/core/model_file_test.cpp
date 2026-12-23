@@ -3,7 +3,6 @@
 // text, and the hc8 table round trip.  No model, no GPU.
 #include "basalt/artifact/gguf_reader.hpp"
 #include "basalt/core/model_file.hpp"
-#include "basalt/kernels/cpu/expert_layout.hpp"
 #include "basalt/platform/file.hpp"
 
 #include <chrono>
@@ -193,15 +192,10 @@ int main() {
         check(g.in_bounds(*t, 0), "in_bounds");
     }
 
-    std::printf("3. the expert layout text and the hc8 table\n");
+    std::printf("3. the layout section's text and the hc8 table\n");
     {
         std::vector<uint8_t> text;
-        check(m.read("experts.layout", text, err), "read the layout section");
-        // a header of the .basalt spelling with no rows is refused as incomplete, not for its header
-        const bool ok = basalt::kernels::cpu::expert_layout_load_text(std::string(text.begin(), text.end()), 2, 2, err, 2560, 640);
-        check(!ok && err.find("missing or not contiguous") != std::string::npos,
-              "\"# experts v5\" is read as a layout header: " + err);
-        check(!basalt::kernels::cpu::expert_layout_load_text(std::string(), 2, 2, err, 2560, 640), "empty text is refused");
+        check(m.read("experts.layout", text, err) && !text.empty(), "read the layout section");
     }
     {
         std::map<std::string, Hc8Copy> back;

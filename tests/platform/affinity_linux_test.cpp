@@ -2,7 +2,7 @@
 #define _GNU_SOURCE
 #endif
 
-#include "basalt/kernels/cpu/pool.hpp"
+#include "basalt/platform/cpu.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -20,7 +20,7 @@
 #include <sched.h>
 #include <unistd.h>
 
-namespace cpu = basalt::kernels::cpu;
+namespace cpu = basalt::platform;
 
 class DynamicCpuSet {
 public:
@@ -171,7 +171,7 @@ static bool topology_core_classes() {
     const long hi = *std::max_element(caps.begin(), caps.end());
     const long mid = (lo + hi) / 2;
     const size_t fast = (size_t) std::count_if(caps.begin(), caps.end(), [mid](long c) { return c > mid; });
-    const auto topology = cpu::detect_cpu_topology(false, cpu::PoolAffinity::Auto);
+    const auto topology = cpu::detect_cpu_topology(false, cpu::CpuAffinity::Auto);
     if (!topology.is_hybrid) {
         std::printf("core classes: one class (%zu cores, capacity %ld..%ld)\n", caps.size(), lo, hi);
         return true;
@@ -235,16 +235,6 @@ int main(int argc, char** argv) {
         return 1;
     }
     const auto allowed = original.ids();
-
-    // The pool takes its size from the caller as given (the sizing rules live in program/auto_plan).
-    {
-        cpu::ExpertPool three(3, cpu::PoolAffinity::All);
-        cpu::ExpertPool none(0, cpu::PoolAffinity::Auto);
-        if (three.workers() != 3 || none.workers() != 1) {
-            std::fprintf(stderr, "affinity test: pool sizes %d / %d, expected 3 / 1\n", three.workers(), none.workers());
-            return 1;
-        }
-    }
 
     const bool ok = topology_under_masks(allowed, require_high) && topology_core_classes();
     const bool restored = original.restore() && expect_affinity(allowed, "final original affinity cleanup");

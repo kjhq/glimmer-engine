@@ -9,7 +9,6 @@
 #include "basalt/model/adapter.hpp"
 #include "basalt/model/flag_table.hpp"
 #include "basalt/model/flags.hpp"
-#include "basalt/model/route_flags.hpp"
 #include "basalt/program/flag_rules.hpp"
 #include "basalt/program/options.hpp"
 
@@ -50,7 +49,6 @@ std::optional<int> store_flag(const model::FlagRow& row, const model::FlagValue&
         break;
     case Flag::max_new: o.max_new = v.number; break;
     case Flag::max_context: o.max_context = v.number; break;
-    case Flag::diag_dump: o.diag_dump = text; break;
     case Flag::diag_tier_ram: o.diag_tier_ram = (int) v.number; break;
     case Flag::diag_tier_vram: o.diag_tier_vram = (int) v.number; break;
     case Flag::diag_tier_frozen: o.diag_tier_frozen = true; break;
@@ -282,35 +280,10 @@ std::optional<int> store_flag(const model::FlagRow& row, const model::FlagValue&
         o.resident_budget_given = true;
         break;
     }
-    // the flags of several models that the common options hold: the table names the models that take each
+    // the model flags that the common options hold
     case Flag::kv: o.kv = text; break;
-    case Flag::kv_resident: o.kv_resident = v.number; break;
-    case Flag::ple_io: o.ple_io = text; o.ple_io_given = true; break;
     case Flag::spec: o.spec = (int) v.number; o.spec_given = true; break;
-    case Flag::spec_oracle: o.spec_oracle = text; break;
-    case Flag::suffix_draft: o.suffix_draft = (int) v.number; break;
     case Flag::draft_log: diag.draft_log = text; break;
-    case Flag::diag_teacher: o.diag_teacher = true; break;
-    case Flag::diag_rows: o.diag_rows = (int) v.number; break;
-    case Flag::diag_drafter_gpu: o.drafter_device = (int) v.number; break;
-    case Flag::diag_tree_verify: diag.exp["dense-tree-check"] = 1.0; break;
-    case Flag::no_prompt_skip: o.no_prompt_skip = true; break;
-    case Flag::rope_scaling: o.rope.type = text; break;
-    case Flag::rope_scale: o.rope.scale = v.real; break;
-    case Flag::rope_freq_base: o.rope.freq_base = v.real; break;
-    case Flag::rope_freq_scale: o.rope.freq_scale = v.real; break;
-    case Flag::yarn_orig_ctx: o.rope.orig_ctx = v.real; break;
-    case Flag::yarn_ext_factor: o.rope.ext_factor = v.real; break;
-    case Flag::yarn_attn_factor: o.rope.attn_factor = v.real; break;
-    case Flag::yarn_beta_fast: o.rope.beta_fast = v.real; break;
-    case Flag::yarn_beta_slow: o.rope.beta_slow = v.real; break;
-    case Flag::route_tail_skip:
-    case Flag::route_prior: {
-        int code = 0;
-        model::read_route_flag(row.id, args, o.route, code);
-        if (code != 0) return code;
-        break;
-    }
     default: {   // a model's own
         int code = 0;
         if (adapter == nullptr || !adapter->apply_flag(row, v, args, o, code)) {

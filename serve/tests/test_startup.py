@@ -358,7 +358,7 @@ class GpuPlanStartup(unittest.TestCase):
     def test_explicit_plan_prints_native_json_with_serving_options(self):
         plan = {"error": "", "memory": {"verdict": "fits"}}
         args = [*self.argv, "--model", str(self.pack), "--vision", "dynamic", "--kv", "int8", "--max-context", "196608",
-                "--ple-io", "ram", "--gpu", "1,0", "--gpu-mode", "peer", "--gpu-share", "3,1", "--gpu-plan"]
+                "--kv", "int8", "--gpu", "1,0", "--gpu-mode", "split", "--gpu-share", "3,1", "--gpu-plan"]
         done = subprocess.CompletedProcess([], 0, json.dumps(plan) + "\n", "")
         with mock.patch.object(sys, "argv", args), mock.patch("serve.engine.vision.subprocess.run", return_value=done) as run:
             self.assertEqual(server.main(), 0)
@@ -367,7 +367,7 @@ class GpuPlanStartup(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0],
                          ["engine", "--model", str(self.pack), "--serve", "--kv", "int8", "--max-context", "196608",
-                          "--ple-io", "ram", "--vision", "--gpu-plan", "--gpu", "1,0", "--gpu-mode", "peer",
+                          "--kv", "int8", "--vision", "--gpu-plan", "--gpu", "1,0", "--gpu-mode", "split",
                           "--gpu-share", "3,1"])
 
     def test_planner_error_has_no_startup_or_model_load_message(self):

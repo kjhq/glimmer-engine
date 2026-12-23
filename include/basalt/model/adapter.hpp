@@ -15,8 +15,6 @@
 #include "basalt/model/multi_gpu.hpp"
 #include "basalt/model/peer_hooks.hpp"
 #include "basalt/model/prefill_yield.hpp"
-#include "basalt/model/rope_flags.hpp"
-#include "basalt/model/route_flags.hpp"
 #include "basalt/program/gpu_select.hpp"
 #include "basalt/program/grammar/reply_form.hpp"
 #include "basalt/program/grammar/tool_form.hpp"
@@ -94,40 +92,16 @@ struct Result {
 
 struct LoadRequest {
     std::vector<std::string> paths;   ///< pack or GGUF shards
-    std::string diag_dump;            ///< diagnostic: directory for per-layer tensor dumps (empty = off)
-    int diag_tier_ram = -1;           ///< diagnostic: fixed RAM-tier experts per layer (-1 = sized from free memory)
-    int diag_tier_vram = -1;          ///< diagnostic: fixed VRAM-tier experts per layer (-1 = sized from free memory)
     GpuCards gpus;                    ///< the cards, main first, their mode and shares (multi_gpu.hpp)
     int64_t max_context = 0;          ///< --max-context, or the default every model shares
     int sessions = 1;                 ///< sessions the model will be asked for (its slots)
     bool vision = false;              ///< --vision: requests may carry images (each slot keeps buffers for one)
-    std::string expert_profile;       ///< the routing order of the experts (empty: the file's own order)
-    int expert_cache = 0;             ///< VRAM expert slots over all layers (0 or -1: from the free memory)
-    uint64_t resident_budget = 0;     ///< bytes the RAM tier may take (0: from the free memory)
-    int pool_workers = 0;             ///< CPU pool workers (0: the start-up pick, program::auto_pool_workers)
-    kernels::cpu::PoolAffinity pool_affinity = kernels::cpu::PoolAffinity::All;
-    bool pool_affinity_given = false;
-    int peer_reserve_mib = 600;       ///< default reserve per peer
-    bool peer_reserve_given = false;  // honour an explicit reserve even when it equals the default
-    std::vector<int> peer_reserves_mib; ///< reserves in peer order
-    bool prompt_skip = true;          ///< a prompt's far rows may stop at the layer a model says is the last they matter to
     int vram_reserve_mib = 0;         ///< VRAM the main card leaves free beyond what the model needs (0: none)
     bool vram_reserve_given = false;  ///< --vram-reserve-mib passed on the command line (honour even below a model's default floor)
     int spec = 0;                     ///< rows a decode window may hold (0 or 1: one)
     bool draft = false;               ///< run the drafter the pack carries, if any
-    int drafter_device = -1;          ///< diagnostic: the CUDA device it runs on (-1: the main card)
-    std::string profile_dir;          ///< the engine's data/profiles, where a model finds the files its name keys
-    int draft_experts = 32;           ///< the drafter's routed experts each stage keeps (0: all)
-    bool diag_tier_frozen = false;    ///< diagnostic: the VRAM tier keeps what it holds, no bus copy and no promotion
     std::string kv;                   ///< --kv: the KV storage as the model names it, checked by its flags (empty: default)
-    std::string ple_io = "direct";    ///< --ple-io: n-gram table read mode ("direct" or "ram")
-    int64_t ple_row_cache = 1048576;  ///< --ple-row-cache: fetched n-gram rows (0: off)
-    RopeFlags rope;                   ///< the rope scaling flags, for a model that takes them (rope_flags.hpp)
-    RouteFlags route;                 ///< the lossy routing flags, for a model that takes them (route_flags.hpp)
-    int64_t kv_resident = 0;          ///< --kv-resident: K/V cells per attention layer kept in VRAM (0: all)
     int64_t kv_floor = 0;             ///< --kv-pool: the KV held from start as a floor, in tokens (core::kKvFloorFull: all of it); 0: none, the pool is elastic
-    int diag_rows = 0;                ///< diagnostic: rows of one forward call of a prompt (0: the model's own chunk)
-    bool diag_mtp_drafter = false;    ///< diagnostic: a dense pack's MTP layer drafts even where it also has a block drafter
 };
 
 struct DecodeRequest {
@@ -664,9 +638,6 @@ public:
     /// The start: the model's plan, the bytes it queued announced as the start's total and placed in one pass, its attach;
     /// then the load bar ends.
     Result start(const LoadRequest& req, Started& out) const;
-    /// The file names under data/profiles the engine ships for the pack `key` ("<arch>-<layers>x<experts>") names; the
-    /// start refuses when one is missing. Empty for a pack the engine ships no profile for.
-    virtual std::vector<std::string> shipped_profiles(const std::string& /*key*/) const { return {}; }
     virtual std::vector<SideTableSpec> side_tables(const ModelDesc&) const { return {}; }
     virtual TokenizerSpec tokenizer_spec() const = 0;
     /// A model with its own start and serving runs them here to the exit code; nullopt: the shared server runs start()'s sessions.

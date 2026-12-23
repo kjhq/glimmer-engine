@@ -1,5 +1,4 @@
-# The clang-fortify pass for .cu host compiles, read by the root project and the standalone tools/vision
-# configuration alike. glibc's clang-fortify branch (bits/stdio2.h) uses __builtin___vfprintf_chk, which
+# The clang-fortify pass for .cu host compiles, for the root project. glibc's clang-fortify branch (bits/stdio2.h) uses __builtin___vfprintf_chk, which
 # nvcc's front-end does not define: with a clang host at -O the .cu compiles fail. Drop fortify from the
 # .cu host passes there.
 #

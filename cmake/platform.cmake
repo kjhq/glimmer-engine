@@ -1,6 +1,5 @@
-# The `warnings` and `platform` targets in one file, read by the root project and by the standalone
-# `tools/vision` configuration alike, so the platform source list and the warning flags are written once.
-# Paths hang off this file's own directory, so either project can include it wherever it is configured.
+# The `warnings` and `platform` targets in one file, so the platform source list and the warning flags are written once.
+# Paths hang off this file's own directory.
 
 get_filename_component(BASALT_CMAKE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
@@ -66,8 +65,7 @@ add_library(platform STATIC
   ${BASALT_CMAKE_ROOT}/src/platform/direct_file.cpp ${BASALT_CMAKE_ROOT}/src/platform/direct_file_posix.cpp
   ${BASALT_CMAKE_ROOT}/src/platform/process.cpp
   ${BASALT_CMAKE_ROOT}/src/platform/mapped_file.cpp ${BASALT_CMAKE_ROOT}/src/platform/cpu.cpp
-  ${BASALT_CMAKE_ROOT}/src/platform/system.cpp ${BASALT_CMAKE_ROOT}/src/platform/dynlib.cpp
-  ${BASALT_CMAKE_ROOT}/src/platform/shared_memory.cpp)
+  ${BASALT_CMAKE_ROOT}/src/platform/system.cpp ${BASALT_CMAKE_ROOT}/src/platform/dynlib.cpp)
 target_include_directories(platform PUBLIC ${BASALT_CMAKE_ROOT}/include)
 # dlopen (DynLib) lives in libdl before glibc 2.34
 target_link_libraries(platform PUBLIC warnings ${CMAKE_DL_LIBS})
@@ -97,7 +95,7 @@ endfunction()
 
 # On Windows a shipped program carries a version block and the Basalt icon (src/platform/basalt.rc.in), so the system
 # names its process "Basalt" (Task Manager, the battery usage per app) rather than by a bare file name. The version is
-# the root project's; the standalone tools/vision configuration has none of its own and reads it from there.
+# the root project's.
 function(basalt_version_resource target)
   if(NOT WIN32 OR NOT CMAKE_RC_COMPILER)
     return()

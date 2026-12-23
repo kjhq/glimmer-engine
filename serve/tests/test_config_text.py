@@ -199,7 +199,7 @@ class Text(unittest.TestCase):
         """Every by_hand flag, in every block and spelling, set, changed and taken out."""
         places = {"server": ('"port": 8080', '"port": 8080, '), "engine": ('"kv": "fp8"', '"kv": "fp8", '), "entry": ('"alias": "a"', '"alias": "a", ')}
         self.assertLessEqual({"host", "allowed-host", "cors-origin", "image-dir", "vision-exe", "engine-bin", "totals-file", "trace-dir",
-                              "dump-final-r"}, BY_HAND)
+                              "draft-log"}, BY_HAND)
         for key in sorted(BY_HAND):
             for block, (old, new) in places.items():
                 for name in (key, "--" + key.title().replace("-", "_")):

@@ -5,7 +5,7 @@
 // The row kernel lives in exl3_avx2_rows.inc, compiled here as rows_avx2_base (AVX2) and in exl3_avx2_vnni.cpp as
 // rows_avx2_vnni (AVX-VNNI); rows_avx2 dispatches between them at run time behind cpu_avxvnni_ok().
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
-#include "basalt/kernels/cpu/expert_layout.hpp"
+#include "basalt/kernels/cpu/cpu_probe.hpp"
 #include "basalt/log.hpp"
 
 #include <cmath>

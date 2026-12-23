@@ -1,5 +1,4 @@
-# cmake/cublas.cmake - `cublas_library`, the one way Basalt code reaches cuBLAS and cuBLASLt, read by the root project and
-# by the standalone `tools/vision` configuration.
+# cmake/cublas.cmake - `cublas_library`, the one way Basalt code reaches cuBLAS and cuBLASLt.
 #
 # Nothing links cuBLAS itself. The library defines the cuBLAS and cuBLASLt functions Basalt calls, each forwarding through
 # a table that src/platform/cublas_library.cpp fills from the shared libraries the first time one is called (the system

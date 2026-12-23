@@ -3,7 +3,7 @@
 // across all 25 rates, SIMD ISA parity (AVX2 / AVX2-VNNI / AVX-512 / NEON bit-exact with scalar),
 // the expert against a double-precision reference, and every token position of every group size.
 #include "exl3_reference.hpp"
-#include "basalt/kernels/cpu/expert_layout.hpp"
+#include "basalt/kernels/cpu/cpu_probe.hpp"
 
 #include <algorithm>
 #include <climits>
