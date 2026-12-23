@@ -69,11 +69,11 @@ KvSegs Session::kv_segs(int l) const {
     return s;
 }
 
-// The attention of `rows` rows in groups of up to kRows (its split scratch holds kRows rows), each group's segments
+// The attention of `rows` rows in groups of up to kAttnRows (its split scratch holds those), each group's segments
 // those of its rows: a row's arithmetic does not depend on the rows beside it.
 void Session::attn_rows(const Attn& a, int64_t qd, int rows, cudaStream_t st) {
-    for (int r0 = 0; r0 < rows; r0 += kRows) {
-        const int n = std::min(kRows, rows - r0);
+    for (int r0 = 0; r0 < rows; r0 += kAttnRows) {
+        const int n = std::min(kAttnRows, rows - r0);
         Attn g = a;
         g.q = a.q + (size_t) r0 * qd;
         g.pos = a.pos + r0;
@@ -242,7 +242,7 @@ void Session::layers(Shared& x, int l0, int l1, int rows, cudaStream_t st, bool 
 }
 
 const int32_t* Session::draw(const model::DecodeRequest& r, int t0, int rows, std::string& err, cudaStream_t st,
-                             const int32_t* offsets) {
+                             const int32_t* offsets, const DrawnRows* drawn) {
     bk::SamplerParams sp;
     if (r.sampling) sp = *r.sampling;
     else sp.greedy = true;
@@ -265,7 +265,14 @@ const int32_t* Session::draw(const model::DecodeRequest& r, int t0, int rows, st
         cudaMemcpyAsync(d_hist_, r.history + (size_t) t0 * history_len_, (size_t) rows * history_len_ * 4, cudaMemcpyHostToDevice, st);
     }
     sampling_ = sp;
-    sp.row_offsets = offsets;
+    sp.row_offsets = offsets;   // (sampling_, a redraw's parameters, has no offsets and no drafts)
+    if (drawn) {
+        sp.drafts = drawn->draft;
+        sp.q_ids = drawn->ids[0];
+        sp.q_p = drawn->p[0];
+        sp.q_n = kDrawnTop;
+        sp.n_drawn = rows;
+    }
     bk::sample_tokens(logits_, rows, g_.n_vocab, history_len_ > 0 ? d_hist_ : nullptr, history_len_, sp, pick_, st);
     if (cudaMemcpyAsync(pick_h_, pick_, (size_t) rows * 4, cudaMemcpyDeviceToHost, st) != cudaSuccess) {
         err = "the pick failed";

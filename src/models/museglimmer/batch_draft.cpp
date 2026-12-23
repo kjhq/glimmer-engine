@@ -135,6 +135,12 @@ model::Result Session::draft_blocks(Session* const* ss, const int32_t* anchors, 
                 bk::candidate_tree(d.lp, bk::kLogprobStride, dg.top_k, d.sel, w.pred, w.succ, dg.rank, ds.anchor, depth,
                                    std::min(B, kTreeNodes), ds.tree, s, ds.tree_scale, ds.tree_scale + kTreeNodes, d.pairs);
                 cudaMemcpyAsync(ds.tree_h, ds.tree, sizeof(bk::DraftTree), cudaMemcpyDeviceToHost, s);
+                ds.tree_drawn = ss[b.slot]->draws_leaves();
+                ds.tree_pos = pos[b.slot];
+                if (ds.tree_drawn) {
+                    cudaMemcpyAsync(ds.lp_h, d.lp, (size_t) depth * bk::kLogprobStride * 4, cudaMemcpyDeviceToHost, s);
+                    cudaMemcpyAsync(ds.pairs_h, d.pairs, (size_t) depth * dg.top_k * dg.top_k * 4, cudaMemcpyDeviceToHost, s);
+                }
             } else {
                 bk::candidate_path(d.lp, bk::kLogprobStride, dg.top_k, d.sel + (size_t) row * dg.rank, w.pred, w.succ, dg.rank,
                                    ds.anchor, depth, ds.ids, ds.conf, bk::CandidateDraw{}, s, nullptr, nullptr, d.pairs);

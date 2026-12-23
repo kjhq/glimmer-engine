@@ -26,7 +26,7 @@ namespace basalt::models::museglimmer {
 
 constexpr int64_t kDefaultContext = 8192;
 /// Rows of a prompt chunk (prompt.hpp): a window layer's ring holds its window and a chunk.
-constexpr int kChunk = 2048;
+constexpr int kChunk = 4096;
 
 /// A lone DFlash session on an NVFP4 pack can use a full batch of target rows to check a greedy lookup proposal.
 /// The neural block and the attention scratch keep their own widths.

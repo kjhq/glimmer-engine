@@ -115,8 +115,8 @@ int main() {
     const uint64_t cell = ((uint64_t) kv_cell_bytes(KvType::F16, 2, 64) + 15) & ~(uint64_t) 15;
     const uint64_t layer_alloc = basalt::core::cuda_malloc_bytes(1000) + basalt::core::cuda_malloc_bytes(500);
     const basalt::model::SplitSpec s = split_spec_of(p, 4096, KvType::F16, c, 3000, 200, reserve);
-    check(s.layer.size() == 4 && s.layer[0] == layer_alloc + 2 * cell * 2208,
-          "a window layer: its allocated tensors and its ring (128 + 2048, whole 96s)");
+    check(s.layer.size() == 4 && s.layer[0] == layer_alloc + 2 * cell * ((128 + kChunk + 95) / 96 * 96),
+          "a window layer: its allocated tensors and its ring (128 + a chunk, whole 96s)");
     check(s.layer[3] == layer_alloc + 2 * cell * 4096, "a global layer: its allocated tensors and its cells at the context");
     check(s.fixed.size() == 2 && s.fixed[0] == 3200 && s.fixed[1] == 200, "the main card's fixed part and each card's own");
     check(s.room[0] == 100000 && s.room[1] == 50000, "card 0 keeps reserve only (no extra kSplitMargin) and card 1 keeps kSplitMargin");
@@ -405,7 +405,7 @@ int main() {
     Pack pack;
     pack.geo.n_embd = 6656;
     cut.n_layers = 52;
-    check(split_ahead(pack, cut, true), "four later taps fit the projection and activation buffers");
+    check(split_ahead(pack, cut, true) == (3 * kChunk <= 6656), "four later taps: one in the activation buffer, the others in the projection's");
     cut.first[1] = 1;
     check(!split_ahead(pack, cut, true) && split_ahead(pack, cut, false), "without projection room only plain reads overlap");
     cut.first[1] = 26;
@@ -462,11 +462,11 @@ int main() {
         const uint64_t gcell = ((uint64_t) kv_cell_bytes(KvType::I8, 2, 128) + 15) & ~(uint64_t) 15;
         check(ss.layer[3] == expected_layer + 2 * gcell * 8192, "STQ global layer bytes include all 5 STQ blobs + KV");
         const uint64_t pp_nv = PromptPath::bytes(ps.geo, false, false), pp_stq = PromptPath::bytes(ps.geo, false, true);
-        check(pp_stq > pp_nv && (pp_stq - pp_nv) < 40 * (1ull << 20),
-              "PromptPath::bytes aliases STQ activation scratch (< 40 MiB delta vs NVFP4)");
+        check(pp_stq > pp_nv && (pp_stq - pp_nv) < (uint64_t) kChunk * 20 * 1024,
+              "PromptPath::bytes aliases STQ activation scratch (< 20 KiB a row beside NVFP4)");
         check(PromptPath::bytes(ps.geo, false, true, 106496) == pp_stq,
               "the existing projection buffers cover 106496 INT8 cells");
-        check(PromptPath::bytes(ps.geo, false, true, 262144) == pp_stq + (152ull << 20),
+        check(PromptPath::bytes(ps.geo, false, true, 262144) == pp_stq + 2 * ((128ull << 20) - (uint64_t) kChunk * 6656 * 4),
               "only the excess of both FP16 planes is reserved at 256K");
         // Split inference never expands prompt KV, even when the global layers have a long context.
         // plan_split_memory queries window-GEMM residency, so run this check only when a CUDA device is present.

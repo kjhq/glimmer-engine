@@ -147,7 +147,11 @@ model::Result Session::draft_end(int32_t* ids, float* conf, int max_n, int& n, c
         // a solo window: the whole tree (a row costs a window about 1% of a plain step's time, less than a node far down
         // a likely path is worth), its nodes marked as a tree's by the chance 2: the window takes them all, and its verify
         // reports the kept path's length, as deep as the tree goes
-        const bk::DraftTree& tr = *ds.tree_h;
+        bk::DraftTree& tr = *ds.tree_h;
+        const DraftGeometry& dg = m_.drafter().g;
+        if (ds.tree_drawn)
+            drawn_tree(ds.lp_h, bk::kLogprobStride, ds.pairs_h, 1.0f / kTreeTemp, dg.top_k, dg.block - 1, tr.n_nodes, tr.tokens[0],
+                       sampling_.temperature, sampling_.seed, ds.tree_pos, tr, *ds.drawn_h);
         n = std::min({tr.n_nodes, max_n + 1, ds.pending + 1}) - 1;
         for (int i = 0; i < n; ++i) {
             ids[i] = tr.tokens[i + 1];
