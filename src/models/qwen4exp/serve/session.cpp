@@ -892,9 +892,8 @@ int Session::prefill_alone_rows() const {
 
 // --prompt-cache-every, where the cache holds every expert: a shorter part costs little there. Else each chunk streams the experts
 // it routes, and a read across cards overlaps its chunks: both stay one part.
-int64_t Session::prompt_checkpoint_rows() const {
-    if (!e_.stages.empty() || e_.split_ready || e_.xcache.slots() < e_.g.n_layers * e_.g.n_expert) return 0;
-    return std::max<int64_t>(e_.o.prompt_cache_every, 0);
+bool Session::prompt_checkpoints() const {
+    return e_.stages.empty() && !e_.split_ready && e_.xcache.slots() >= e_.g.n_layers * e_.g.n_expert;
 }
 
 // Positions [pos, pos + n) read into the slot, on the main card (or across the cards): the prompt path's buffers are

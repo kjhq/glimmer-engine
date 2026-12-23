@@ -55,7 +55,7 @@ blocks hold at most one checkpoint per slot, the server warns at startup. The fi
 is evicted last. Together they can fill the pool and leave no room for even the newest turn.
 Use fewer slots, or raise `--checkpoint-pool-mib` if the pool limit is binding and host RAM permits.
 
-With `--prompt-cache-every N` (off by default) and an expert cache that holds every expert, qwen4exp packs (Flash-Next, Qwen4-35B-A3B)
+With `--prompt-cache-every N` (off by default), Muse Glimmer on one card and, where the expert cache holds every expert, qwen4exp packs (Flash-Next, Qwen4-35B-A3B)
 also keep up to four checkpoints inside a long message, at multiples of N: the same document with another question or a changed line is read again only from the checkpoint
 before the change. They take what the checkpoint pool has left (none with `--prompt-cache 0`) and are the first to leave it. A message read in parts cut at them rounds differently
 from one read whole, so a reply can differ where two tokens are nearly tied. With one slot and no conversation cache (`--conversation-cache-mib 0`, the default), a request on another prefix

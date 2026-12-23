@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checkpoints inside a long message (`--prompt-cache-every`) against fresh reads (`--serve`).
 
-    prompt_cache_every_test.py ENGINE MODEL.basalt [--every N] [--blocks N] [ENGINE ARGS...]
+    prompt_cache_every_test.py ENGINE MODEL.basalt [--every N] [--blocks N] [--turns museglimmer] [ENGINE ARGS...]
 
 One document is sent with a question, again unchanged, with another question, with a line added at 70 %, then as it
 was first, and last an unrelated prompt; then a document as the system prompt, with a line added, and that again with
@@ -10,6 +10,8 @@ from its start with the same stops (`fresh`: unrelated prompts in between leave 
 checkpoints (`--prompt-cache-every 0`), and with them. Checks what each request resumed from, that it never lies past
 the first changed token, and that every reply and its log probabilities are the fresh read's. Both read in the same
 chunks: a read cut elsewhere rounds differently, with or without a cache.
+A pack with a drafter needs `--spec 0`: a resumed drafter proposes other windows than a fresh one, and their width moves the
+log probabilities, with these checkpoints or without.
 """
 from __future__ import annotations
 
@@ -27,9 +29,9 @@ def document(blocks: int) -> list[str]:
             f"{(i * 37) % 911} kilograms and signed off on day {i % 365 + 1} of the year.\n" for i in range(blocks)]
 
 
-def chat(system: str, user: str) -> str:
-    return (f"<|im_start|>system\n{system}<|im_end|>\n<|im_start|>user\n{user}<|im_end|>\n"
-            "<|im_start|>assistant\n<think>\n\n</think>\n\n")
+# a system and a user turn as each model's template writes them, up to the reply
+TURNS = {"chatml": "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+         "museglimmer": "<|start|>system<|message|>{}<|eot|><|start|>user<|message|>{}<|eot|><|start|>assistant"}
 
 
 class Engine:
@@ -89,12 +91,14 @@ def main() -> int:
     ap.add_argument("--every", type=int, default=2048, help="tokens between the checkpoints (a multiple of the prefill "
                     "chunk where experts are streamed)")
     ap.add_argument("--blocks", type=int, default=400, help="entries in the document (about 40 tokens each)")
+    ap.add_argument("--turns", choices=TURNS, default="chatml", help="how the model's template writes a turn")
     ap.add_argument("--max-new", type=int, default=24)
     ap.add_argument("--max-context", type=int, default=32768)
     args, extra = ap.parse_known_args()
     if extra and extra[0] == "--":
         extra = extra[1:]
 
+    chat = TURNS[args.turns].format
     doc = document(args.blocks)
     cut = int(len(doc) * 0.7)
     added = doc[:cut] + ["Entry 0: the blue crate was returned unopened.\n"] + doc[cut:]
