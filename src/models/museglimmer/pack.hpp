@@ -4,6 +4,7 @@
 
 #include "basalt/core/model_file.hpp"
 #include "basalt/models/museglimmer/kernels.hpp"
+#include "models/museglimmer/tree_fit.hpp"
 
 #include <cstdint>
 #include <map>
@@ -19,6 +20,7 @@ struct DraftGeometry {
     int conv_kernel = 0, conv_group = 0, rank = 0, top_k = 0;
     float eps = 1e-5f, rope_base = 0.f;
     std::vector<int> targets;   ///< the target layers whose outputs it reads, in its fc's order
+    TreeFit tree;               ///< its draft tree's constants (the pack's own, or the release's)
 };
 
 struct Geometry {

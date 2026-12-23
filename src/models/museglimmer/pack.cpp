@@ -125,6 +125,11 @@ bool open_pack(const std::string& path, Pack& p, std::string& err) {
             err = path + ": meta.gguf_kv lacks " + missing;
             return false;
         }
+        std::string bad;
+        if (!read_tree_fit(*kv, d.tree, bad)) {
+            err = path + ": meta.gguf_kv's " + bad + " is not a number the draft tree can use";
+            return false;
+        }
         bool targets_ok = (int) d.targets.size() == kTaps;
         for (int j = 0; targets_ok && j < kTaps; ++j) targets_ok = d.targets[(size_t) j] == kTapLayers[j];
         if (d.layers < 1 || d.block < 2 || d.block > kRows || d.mask_id < 0 || d.mask_id >= g.n_vocab || !targets_ok ||

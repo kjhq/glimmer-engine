@@ -194,7 +194,7 @@ bool Session::init(std::string& err) {
     lay_own(pick_, lp_, ds_.get(), g_, m_.verify_rows(), [&](size_t bytes) { return alloc(bytes, ok); });
     if (ds_ && ok) {
         float sc[2 * kTreeNodes];
-        std::fill(sc, sc + 2 * kTreeNodes, 1.0f / kTreeTemp);
+        std::fill(sc, sc + 2 * kTreeNodes, m_.drafter().g.tree.scale);
         if (cudaMemcpy(ds_->tree_scale, sc, sizeof sc, cudaMemcpyHostToDevice) != cudaSuccess) ok = false;
     }
     if (ds_ && ok) {   // the rings in the fixed region (new pages come cleared); the drafts' and the commits' pinned staging

@@ -73,7 +73,11 @@ with or without it.
   tokens and 2,048 specials) and the chat template.
 - `meta`: the model's settings from `config.json` (`gguf_kv`), the tensor table, the sources (file names, sizes and a
   fingerprint of each shard), the hash of `config.json`, and the license; with the drafter, its settings under
-  `museglimmer.dflash.*` and its file and `config.json` in `meta.drafter`.
+  `museglimmer.dflash.*` and its file and `config.json` in `meta.drafter`. A drafter
+  other than the release's may bring its own draft tree constants, each optional and by default the release's
+  ([tree_fit.hpp](../../src/models/museglimmer/tree_fit.hpp)): `museglimmer.dflash.tree.scale`, and for the drawn leaves
+  `drawn_edge`, `drawn_leaf`, `drawn_first`, `drawn_bend` and `drawn_beside` beside it. They choose which drafts are
+  verified, not what a request can answer.
 
 ## Verify
 

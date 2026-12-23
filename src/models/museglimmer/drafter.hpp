@@ -74,10 +74,6 @@ struct DraftScratch {
 
 /// A session's drafter: its rings, what they hold, and its last block's drafts.
 constexpr int kTreeNodes = 32;   ///< a draft tree's nodes at most (kernels::DraftTree)
-/// The tree's edge scores are the selector's terms over this temperature: its stated chances run high (an edge stated 0.6
-/// is kept about a third of the time), so the softer scores spend the tree's nodes on alternatives near the root more and
-/// on long paths less, which keeps more tokens a window. Only which drafts are verified changes.
-constexpr float kTreeTemp = 1.0f / 0.6f;
 
 struct DraftState {
     std::vector<uint16_t*> dk, dv;   ///< [layer] fp16 [cells][n_kv][hd], position p in cell p % cells
