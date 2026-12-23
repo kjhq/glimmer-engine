@@ -86,7 +86,7 @@ void dump_common(const CommonOptions& o) {
     put("conversation_cache_page_lock", o.conversation_cache_page_lock); put("conversation_cache_slots", o.conversation_cache_slots);
     put("conversation_cache_min_free_mib", o.conversation_cache_min_free_mib); put("conversation_cache_min_tokens", o.conversation_cache_min_tokens); put("conversation_cache_disk_min_tokens", o.conversation_cache_disk_min_tokens);
     put("conversation_cache_dir", o.conversation_cache_dir); put("conversation_cache_disk_mib", o.conversation_cache_disk_mib); put("conversation_cache_disk_queue_mib", o.conversation_cache_disk_queue_mib);
-    put("conversation_cache_eviction", o.conversation_cache_eviction); put("conversation_cache_park_mode", o.conversation_cache_park_mode); put("prompt_cache_root", o.prompt_cache_root); put("turn_token", o.turn_token);
+    put("conversation_cache_eviction", o.conversation_cache_eviction); put("conversation_cache_park_mode", o.conversation_cache_park_mode); put("prompt_cache_root", o.prompt_cache_root); put("prompt_cache_every", o.prompt_cache_every); put("turn_token", o.turn_token);
     put("turn_token_given", o.turn_token_given); put("reply_role_token", o.reply_role_token); put("system_role_token", o.system_role_token);
     put("tail_role_token", o.tail_role_token);
     put("rope.type", o.rope.type); put("rope.scale", o.rope.scale); put("rope.freq_base", o.rope.freq_base);
@@ -122,7 +122,7 @@ void dump_qwen4exp(const basalt::models::qwen4exp::Options& o) {
     put("qwen4exp.peer_device", o.peer_device); put("qwen4exp.peer_devices", o.peer_devices); put("qwen4exp.adapt_swaps", o.adapt_swaps);
     put("qwen4exp.adapt_swaps_given", o.adapt_swaps_given); put("qwen4exp.short_read", o.short_read); put("qwen4exp.cvec_files", o.cvec_files);
     put("qwen4exp.cvec_first", o.cvec_first); put("qwen4exp.cvec_last", o.cvec_last); put("qwen4exp.cvec_mode", o.cvec_mode);
-    put("qwen4exp.cvec_single", o.cvec_single); put("qwen4exp.prompt_cache_every", o.prompt_cache_every);
+    put("qwen4exp.cvec_single", o.cvec_single);
 }
 #endif
 

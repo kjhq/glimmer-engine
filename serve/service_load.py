@@ -314,11 +314,22 @@ class ServiceLoad:
             raise ValueError("response_format json_schema and json_object (structured output) need grammar enabled "
                              "on this server; start it without --no-grammar, or send strict: true")
 
-    def grammar_for(self, tools, tool_choice, raw_tools, response_format, parallel: bool = True) -> dict | None:
-        """The engine request's `grammar` value (api.grammar.grammar_spec); None when the engine cannot take it."""
+    def listed_tools(self, req: dict, given, tools):
+        """The tools the prompt lists for a request that sent `given` and may call `tools` (tool_calls.forced_call). Under
+        tool_choice "none" they are the given ones where the engine can keep the reply from calling, so the conversation's
+        cached prefix holds; else none. A grammar the request wrote itself takes that place in the engine: none then too."""
+        keeps = self.dialect.none_keeps_tools and self.grammar and self.grammar_engine
+        if tools or not given or not keeps or req.get("grammar") is not None or req.get("grammar_schema") is not None:
+            return tools
+        return given
+
+    def grammar_for(self, tools, tool_choice, raw_tools, response_format, parallel: bool = True, listed=None) -> dict | None:
+        """The engine request's `grammar` value (api.grammar.grammar_spec); None when the engine cannot take it. `listed`:
+        the prompt's tools (listed_tools); some with no `tools` to call: the reply is kept from calling."""
         if not self.grammar_engine:
             return None
-        return grammar_spec(self.grammar, tools, tool_choice, raw_tools, response_format, parallel)
+        spec = grammar_spec(self.grammar, tools, tool_choice, raw_tools, response_format, parallel)
+        return {**(spec or {"kind": "text"}), "calls": False} if listed and not tools else spec
 
     def load(self):
         """Start the engine if unloaded (POST /load and every generation request); may raise GpuBusy."""

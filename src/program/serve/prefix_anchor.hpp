@@ -32,6 +32,29 @@ inline bool is_media_pad(int64_t id, int64_t image_pad, int64_t video_pad) {
     return (image_pad >= 0 && id == image_pad) || (video_pad >= 0 && id == video_pad);
 }
 
+/// Whether the pictures of a held conversation that meets the prompt (`meet_held`, whose `bytes` has none for a pad) are
+/// the prompt's first ones. The pads of the two then correspond one by one, so a picture is the same one at the same
+/// place when its hash agrees and as many pads come before it: only text between the pictures is spelled otherwise.
+template <class Img>
+bool held_media_leads(const int32_t* held, int64_t h, const std::vector<Img>& held_imgs, const int32_t* prompt, int64_t n,
+                      const std::vector<Img>& imgs, int64_t image_pad, int64_t video_pad) {
+    if (held_imgs.size() > imgs.size()) return false;
+    // the pads in ids[at..to), with `at` moved to `to`; -1 when no pad starts there
+    const auto pads_to = [&](const int32_t* ids, int64_t len, int64_t& at, int64_t to) -> int64_t {
+        if (to < at || to >= len || !is_media_pad((int64_t) ids[to], image_pad, video_pad)) return -1;
+        int64_t pads = 0;
+        for (; at < to; ++at) pads += is_media_pad((int64_t) ids[at], image_pad, video_pad);
+        return pads;
+    };
+    int64_t i = 0, j = 0;
+    for (size_t k = 0; k < held_imgs.size(); ++k) {
+        if (held_imgs[k].hash != imgs[k].hash) return false;
+        const int64_t before = pads_to(held, h, i, held_imgs[k].start);
+        if (before < 0 || before != pads_to(prompt, n, j, imgs[k].start)) return false;
+    }
+    return true;
+}
+
 /// Position of the first configured image or video pad token in `ids[0..n)`, or `-1` when none is found.
 template <class Token>
 inline int64_t first_media_pad(const Token* ids, int64_t n, int64_t image_pad, int64_t video_pad) {
@@ -105,8 +128,8 @@ inline int64_t respell_cap(int64_t grown, int64_t n, int64_t want, int64_t ctx, 
 inline int64_t respell_grown(const HeldMeet& candidate, int64_t n) { return candidate.held + n - candidate.resume; }
 
 /// Why a candidate cannot stand as the respell: `Shorter` - a longer or equal spelling already stands;
-/// `PastMedia` - the media starts inside the span; `NoRoom` - the context leaves the answer no room; `PastCells` -
-/// the cells run out. The cells are judged last, so `PastCells` is the cells alone - the read writes K/V up to the
+/// `PastMedia` - media the held conversation does not have starts inside the span; `NoRoom` - the context leaves the
+/// answer no room; `PastCells` - the cells run out. The cells are judged last, so `PastCells` is the cells alone - the read writes K/V up to the
 /// grown length and backs nothing of its own.
 enum class RespellRefusal { Eligible, Shorter, PastMedia, NoRoom, PastCells };
 
@@ -134,15 +157,6 @@ inline bool respell_offer(const HeldMeet& candidate, int64_t n, int64_t want, in
 inline int64_t shared_start(const int32_t* a, int64_t an, const int32_t* b, int64_t bn) {
     const int64_t lim = std::min(an, bn);
     return lim > 0 ? std::mismatch(a, a + lim, b).first - a : 0;
-}
-
-/// Whether a respelled held prefix introduces a configured media pad token past the shared prefix.
-inline bool respell_introduces_pad(const int32_t* held, int64_t shared, const HeldMeet& meet,
-                                   int64_t image_pad, int64_t video_pad) {
-    if (!meet.respelled() || (image_pad < 0 && video_pad < 0)) return false;
-    for (int64_t i = shared; i < meet.held; ++i)
-        if (is_media_pad((int64_t) held[i], image_pad, video_pad)) return true;
-    return false;
 }
 
 /// Whether the held ids from `k` on spell the bytes of the prompt's tokens from `k` on: the model wrote the start of

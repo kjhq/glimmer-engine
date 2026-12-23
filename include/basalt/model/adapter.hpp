@@ -216,9 +216,9 @@ public:
     /// The fewest rows of a read beside running slots that goes in chunks between their rounds; a shorter read is one
     /// part (it stalls the running slots about as long as a chunk and its windows would). 0: every read follows the grid.
     virtual int64_t prefill_between_min_rows() const { return 0; }
-    /// The spacing of the checkpoints inside a long prompt part, at multiples of it; the read is cut there, so a model that
-    /// streams its weights per chunk returns 0: none.
-    virtual int64_t prompt_checkpoint_rows() const { return 0; }
+    /// Whether a long prompt part may be cut at checkpoints inside it (--prompt-cache-every): false for a model that streams its
+    /// weights per chunk, where a shorter part costs a whole one.
+    virtual bool prompt_checkpoints() const { return false; }
     /// A text read can return at a committed boundary, keeping the session's KV, running state and draft context.
     virtual bool prefill_yieldable() const { return false; }
     /// True when prefill_chunk accepts mixed text + PrefillImageSpan blocks in a single call.

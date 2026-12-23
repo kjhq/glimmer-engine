@@ -266,6 +266,19 @@ void test_slot_meets_media_prefix() {
         CHECK(m[2].match == 0 && m[2].held == 4 && !m[2].turn);
     }
 
+    // A slot that holds the prompt's picture and a reply after it in other pieces covers both; one whose picture has
+    // another size does not.
+    {
+        rt.bs[2].ids = {10, 12, 12, 1, 2};
+        rt.bs[2].imgs = {{1, 77}};
+        auto m = rt.slot_meets({10, 12, 12, 3, 5, 6}, /*media=*/true);
+        CHECK(m[2].match == 5 && m[2].held == 5 && !m[2].turn);
+        m = rt.slot_meets({10, 12, 3, 5, 6}, /*media=*/true);
+        CHECK(m[2].match == 0 && m[2].held == 5);
+        rt.bs[2].ids = {10, 11, 1, 2};
+        rt.bs[2].imgs = {{2, 77}};
+    }
+
     // 3. Shrink before video pad: slot 1 matches with no turn flag.
     {
         auto m = rt.slot_meets({10, 11, 1, 2, 13, 5, 6}, /*media=*/true);

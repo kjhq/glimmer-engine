@@ -198,7 +198,8 @@ class Parsing(unittest.TestCase):
         self.assertEqual(names["mcp_fs.read"], ("mcp_fs", "read", "function"))
         self.assertEqual(names["apply_patch"], (None, "apply_patch", "custom"))
         self.assertEqual(skipped, ["web_search"])
-        self.assertIsNone(request_tools({"tools": TOOLS, "tool_choice": "none"})[0])
+        # the choice is forced_call's to read: under "none" a dialect may keep the tools in the prompt
+        self.assertEqual([t["name"] for t in request_tools({"tools": TOOLS, "tool_choice": "none"})[0]], ["exec_command"])
 
     def test_additional_tools_supply_the_live_set_when_top_level_tools_are_absent(self):
         tools, names, skipped = request_tools({"input": [

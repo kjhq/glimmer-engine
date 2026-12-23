@@ -34,6 +34,9 @@ struct ToolForm {
     std::string call_start;
     /// Optional, with call_start: what may follow a header's recipient up to the header's end, its first characters (" constrain=").
     std::string call_note;
+    /// Optional, with call_start: the recipients whose message is text to its end (the thinking, the answer). A call's opening in
+    /// one is text the model writes about and starts no grammar.
+    std::vector<std::string> text_to;
     bool calls_share_block = false;                   ///< several calls in one call_open .. call_close, joined by a newline
     std::string trigger;                              ///< the text that starts a call: the lazy trigger
     /// A regex in place of `trigger`, for a call whose start is told apart only by what follows a shared opening; the

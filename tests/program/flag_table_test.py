@@ -65,6 +65,10 @@ CASES = [
     ("deepseek41", ["--ple-row-cache", "4294967296"], 2, "--ple-row-cache must fit"),
     ("-", ["--ple-row-cache", "0"], 2, "unknown argument: --ple-row-cache"),
     ("-", ["--max-running", "2"], None, "max_running=2"),                             # a flag of every model but two
+    ("qwen4exp", ["--prompt-cache-every", "2048"], None, "prompt_cache_every=2048"),  # a common option two models take
+    ("museglimmer", ["--prompt-cache-every", "2048"], None, "prompt_cache_every=2048"),
+    ("museglimmer", [], None, "prompt_cache_every=0"),
+    ("gemma4", ["--prompt-cache-every", "2048"], 2, "unknown argument: --prompt-cache-every"),
     ("ernie55", ["--max-running", "2"], 2, "unknown argument: --max-running"),
     ("-", ["--list-flags"], 2, "unknown argument: --list-flags"),                     # read before the flags, alone
     ("-", ["--max-new"], 2, "--max-new needs a value"),

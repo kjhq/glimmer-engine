@@ -5,7 +5,8 @@ sets strict: true on the schema or on a tool function. A JSON format with tools 
 answer to tool calls or the JSON value; a forced call keeps the tools grammar alone. A request whose thinking is off also
 says "think": false (Service.run) for a model that thinks in blocks of its reply or whose dialect bans thinking in the
 grammar: it answers at once and never opens a thinking block. Without any grammar a reply of blocks sends
-{"kind": "text", "calls": <tools offered>, "think": false}."""
+{"kind": "text", "calls": <tools offered>, "think": false}. A dialect that keeps the tools in the prompt under tool_choice
+"none" adds "calls": false to the JSON format's grammar, or to {"kind": "text"} (Service.grammar_for)."""
 from __future__ import annotations
 
 import json
