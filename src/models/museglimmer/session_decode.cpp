@@ -55,7 +55,15 @@ bool Session::tree_window(const model::DecodeRequest& r, model::Result& res) {
     while (N < most && r.tokens[N] == tr.tokens[N]) ++N;
     bool chain = true;   // a chain of nodes is a plain window (with whatever follows it)
     for (int t = 1; t < N && chain; ++t) chain = tr.parent[t] == t - 1;
-    if (N < 2 || chain) return false;
+    const DrawnRows* drawn = nullptr;   // the leaves drawn for the window's rows; any other request keeps a leaf as it keeps a node
+    if (ds_->tree_drawn && r.sampling && may_draw(*r.sampling)) {
+        DrawnRows& h = *ds_->drawn_h;
+        for (int t = 0; t < N; ++t) {
+            if (h.node[t] >= N) h.clear(t);   // a leaf past the window
+            else if (h.node[t] > 0) drawn = ds_->drawn;
+        }
+    }
+    if (N < 2 || (chain && !drawn)) return false;
     const int32_t* tok = tr.tokens;
     const int32_t* par = tr.parent;
     const int32_t* dep = tr.depth;
@@ -77,7 +85,8 @@ bool Session::tree_window(const model::DecodeRequest& r, model::Result& res) {
         return true;
     }
     head_rows_ = N;
-    const int32_t* p = draw(r, 0, N, err, stream_, x_->tree + (size_t) kRows * kTreeSlots);
+    if (drawn) cudaMemcpyAsync(ds_->drawn, ds_->drawn_h, sizeof(DrawnRows), cudaMemcpyHostToDevice, stream_);
+    const int32_t* p = draw(r, 0, N, err, stream_, x_->tree + (size_t) kRows * kTreeSlots, drawn);
     if (!p || core::window_sync::host_sync(stream_) != cudaSuccess) {
         res = {model::Status::Error, "museglimmer: the pick failed"};
         return true;

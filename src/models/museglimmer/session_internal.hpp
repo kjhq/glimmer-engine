@@ -155,6 +155,10 @@ public:
     int max_verify_window() const override { return kRows; }
     // a window's rows verify drafts once the model holds a drafter (--spec N: N rows a window, at most kRows)
     int max_window() const override { return m_.has_drafter() ? std::clamp(m_.flags().spec, 1, kRows) : 1; }
+    /// Whether the last window's request lets its drafts be drawn (sampler.hpp): the next tree's leaves are (drawn_tree.hpp).
+    /// Only a hint: a window reads its own request.
+    static bool may_draw(const bk::SamplerParams& p) { return p.draw_drafts && !p.greedy && p.temperature > 0.f; }
+    bool draws_leaves() const { return may_draw(sampling_) && m_.drafter().g.top_k == kDrawnTop; }
     int max_lookup_window() const override { return max_window() == kRows ? m_.verify_rows() : max_window(); }
     bool draft_on_admission() const override { return alone() && ds_ && !m_.cut().split(); }
     bool skip_draft_for_series(int rows) const override {
@@ -241,8 +245,9 @@ private:
     // sessions every call syncs its stream before it returns (Shared). The picks are read after their own sync.
     bool alone() const { return m_.sessions() == 1; }
     // `offsets`: each row's draw offset on the card (a tree window's depths), null: its row index
+    // `drawn`: the first rows' drawn drafts on the card, one a row, or null
     const int32_t* draw(const model::DecodeRequest& r, int t0, int rows, std::string& err, cudaStream_t st,
-                        const int32_t* offsets = nullptr);
+                        const int32_t* offsets = nullptr, const DrawnRows* drawn = nullptr);
     // drafter.cpp: n rows at pos (their tap sum `dacc`) into the drafter's rings; the rings' content set to start at pos
     void draft_commit(const float* dacc, int n, int64_t pos, cudaStream_t s);
     void draft_reset(int64_t pos);

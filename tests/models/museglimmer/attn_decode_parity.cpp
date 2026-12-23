@@ -398,6 +398,13 @@ int main(int argc, char** argv) {
             c.pos = {500, 501, 502};
             run_case(c, seed++);
         }
+        {   // a wide copy: every row of one call (kAttnRows)
+            CaseSpec c{"", kt, 2048, 4128, 0, {32}, {}, false, 0, {}, true};
+            std::string nm = std::string("chain SWA 32r ") + kn;
+            c.name = nm.c_str();
+            for (int r = 0; r < mg::kAttnRows; ++r) c.pos.push_back(3000 + r);
+            run_case(c, seed++);
+        }
         // 2. Branching trees: w0=0 (no prefix), w0=5 (partial tile), w0=16 (aligned), SWA ring wrap, GLB 5K unaligned
         {
             CaseSpec c{"", kt, 0, 64, 0, {}, {}, true, 0, {}, true};
