@@ -79,7 +79,7 @@ Swap preemption stands in for vLLM's recompute: the tokens are the same and noth
 
 The scheduler is one for every model; a model states only what its kernels and memory allow, through the hooks below.
 Muse Glimmer's: windows of up to 64 rows shared by its slots and of 16 rows for one slot (32 or 64 for repeated text); from 16
-slots a round takes one row a slot without drafts (`round_rows`); prompt chunks of 2,048 positions read beside windows on one
+slots a round takes one row a slot without drafts (`round_rows`); prompt chunks of 4,096 positions read beside windows on one
 card, and alone on a split (`prefill_window_rows` 0).
 
 `--diag-batch-check`'s mixed-step check (a read beside a round) runs only for a model that reads beside windows. A lone slot
