@@ -111,6 +111,7 @@ How a request names a video, and the limits: [video](docs/running.md#video).
   [documents](docs/configuration/documents.md),
   [diagnostics](docs/configuration/diagnostics.md), [platforms](docs/platforms.md).
 - **Model:** [overview](docs/models/index.md), [Muse Glimmer 1.5](docs/models/museglimmer.md), [the `.basalt` file](docs/model-file.md), [file format changes](docs/basalt-file-changelog.md).
+- **Speed:** [how close decoding is to the card's limit](docs/hardware-limit.md).
 - **Quality:** [precision](docs/precision/index.md), [method](docs/precision/quality-suite.md).
 - **Build and develop:** [building](docs/building.md), [community runs](docs/community.md),
   [changelog](docs/changelog/index.md), [contributing](CONTRIBUTING.md).
