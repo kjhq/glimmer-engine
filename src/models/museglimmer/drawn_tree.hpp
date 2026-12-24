@@ -10,6 +10,7 @@
 #pragma once
 
 #include "basalt/kernels/dense_ops.hpp"
+#include "models/museglimmer/tree_fit.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,13 +36,6 @@ struct DrawnRows {
     }
 };
 
-/// The growth's constants. An edge's chance c is the softmax of the raw scores (temperature 1) times `edge`; the drawn
-/// leaf's proposal the softmax times `leaf`. A row's first child counts for at least first * left^bend (left: the chance
-/// not yet covered), since it can be drawn; a child beside a leaf that is drawn anyway counts `beside` times its chance.
-struct DrawnFit {
-    float edge = 0.69f, leaf = 1.09f, first = 0.39f, bend = 0.5f, beside = 0.80f;
-};
-
 /// Uniform in [0, 1) from (seed, pos, node): a stream apart from the sampler's own.
 inline double drawn_uniform(uint64_t seed, int64_t pos, int node) {
     const auto mix = [](uint64_t z) {
@@ -55,7 +49,7 @@ inline double drawn_uniform(uint64_t seed, int64_t pos, int node) {
 
 /// Grows `n_nodes` nodes best-first below `anchor` and draws the leaves. `lp`: the candidates' rows (kernels::row_logprobs:
 /// ids at 2 + 2 k), `pairs`: [depth][parent's candidate][top] edge scores that are the raw ones times `scale`
-/// (candidate_tree's pairs). `soft`: the request's temperature, which the proposal follows.
+/// (candidate_tree's pairs). `fit`: the drafter's constants. `soft`: the request's temperature, which the proposal follows.
 inline void drawn_tree(const float* lp, int stride, const float* pairs, float scale, int top, int max_depth, int n_nodes, int32_t anchor,
                        float soft, uint64_t seed, int64_t pos, kernels::DraftTree& t, DrawnRows& rows, const DrawnFit& fit = {}) {
     top = std::min(top, kDrawnTop);
