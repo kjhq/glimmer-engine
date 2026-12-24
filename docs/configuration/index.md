@@ -147,7 +147,7 @@ namespace, supply its `namespace` alongside its `name`. The server offers only t
 | Setting | Where | Type, values | Default | What it does |
 | --- | --- | --- | --- | --- |
 | `max-context` | entry or engine | tokens | 8192 | Longest context. Every slot reaches it. The KV cache grows with it. |
-| `kv` | entry or engine | `fp16`, `fp8`, `int8`, `nvfp4` | `fp16` | KV storage. `int8` stores signed 8-bit codes with an fp16 scale per 64 channels (272 bytes per position and layer against `fp16`'s 512), `fp8` unit-scale E4M3, `nvfp4` Meta's recipe: the 13 global layers store E2M1 codes with an E4M3 scale per 16 channels (144 bytes per position and layer) and the 39 window layers keep fp16 ([guide](../models/museglimmer.md#memory)). Another value is refused, naming the accepted ones; `/v1/models` lists them as `kv` ([models](models.md#requests-and-turns)). |
+| `kv` | entry or engine | Muse Glimmer 1.5: `fp16`, `fp8`, `int8`, `nvfp4` | Muse Glimmer 1.5 `fp16` | KV storage. `int8` stores signed 8-bit codes with an fp16 scale per 64 channels (272 bytes per position and layer against `fp16`'s 512), `fp8` unit-scale E4M3, `nvfp4` Meta's recipe: the 13 global layers store E2M1 codes with an E4M3 scale per 16 channels (144 bytes per position and layer) and the 39 window layers keep fp16 ([guide](../models/museglimmer.md#memory)). Another value is refused, naming the accepted ones; `/v1/models` lists them as `kv` ([models](models.md#requests-and-turns)). |
 
 ## Memory
 
