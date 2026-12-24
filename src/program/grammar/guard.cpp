@@ -361,6 +361,8 @@ bool Guard::unnamed(const State& s) const { return !s.st.active() && s.header &&
 bool Guard::addresses_tool(const State& s, int32_t token) const {
     if (has_grammar_ && s.st.active()) return false;   // in the JSON answer
     if (s.closed) return !is_end(token);   // the answer is over
+    if (s.thought && !s.answered && is_end(token)) return true;   // no end before an answer
+    if (s.answered && s.opens && skip_blank(s.said).empty() && (is_end(token) || is_framing(token))) return true;   // nor an empty one
     const ToolForm& form = tool_form();
     if (!s.header) {   // a header in the middle of a text
         if (token != pv_.header_end) return false;

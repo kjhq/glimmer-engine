@@ -307,6 +307,10 @@ void guard_calls_cases() {
             if (!json) CHECK(none(cat({kSelf, {"plan"}, kNext, kUser, answer, {"<|eom|>"}, kEnd})) == -1);
             if (!json) CHECK(none(cat({kUser, answer, kNext})) == 5 && none(cat({kUser, answer, {"<|eom|>", "plan"}})) == 5);
             if (!json) CHECK(none(cat({kUser, {"plan"}, kUser})) == 6);
+            // and the answer says something
+            CHECK(none(cat({kSelf, {"plan"}, kEnd})) == 4 && none(cat({kUser, kEnd})) == 3);
+            if (!json) CHECK(none(cat({kUser, {"\n"}, kEnd})) == 4);
+            CHECK(none(cat({kSelf, {"plan"}, {"<|eom|>"}, kEnd})) == 5 && none(cat({kUser, {"<|eom|>"}})) == 3);
             if (!json) {   // the prompt has begun the answer
                 const auto begun = ids({"<|start|>", "assistant", " to=", "user", "<|message|>"});
                 const std::vector<int64_t> head(begun.begin(), begun.end());
