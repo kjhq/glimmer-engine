@@ -9,6 +9,21 @@ OpenAI and Anthropic APIs.
 
 <p align="center"><img src="docs/img/frontend.webp" alt="The Basalt web UI while a reply streams" width="720"></p>
 
+## What this fork changes
+
+Beside the removal: faster decoding in long chats, faster prompts, and fixes for tool calls. Measured against upstream v0.11.0 on
+one card with the same pack, an int8 KV cache and one chat (less time is better):
+
+| Chat length | Time of a decode round | Time to read the whole prompt |
+| --- | --- | --- |
+| 2K tokens | 4% less | |
+| 32K tokens | 10% less | 26% less |
+| 100K tokens | 20% less | 39% less |
+| 180K tokens | 27% less | 47% less |
+
+A message added to a chat of about 90K tokens gets its first token 30 to 40% sooner. Perplexity over 20,000 tokens stays within
+0.15% of upstream's at 32K and 100K. How close this is to what a card can do: [the card's limit](docs/hardware-limit.md).
+
 ## Requirements
 
 - Linux x86-64 with AVX2, or Windows 10 1903+ x64, with an NVIDIA Blackwell GPU (compute capability 12.0) ([platforms](docs/platforms.md)).
@@ -23,7 +38,7 @@ Build from source, which also makes `.venv`, the server's Python environment (an
 [uv](https://docs.astral.sh/uv/getting-started/installation/) when it is not installed):
 
 ```sh
-git clone REPOSITORY_URL basalt           # this repository's address
+git clone https://github.com/kjhq/glimmer-engine basalt
 cd basalt
 cmake --workflow --preset release         # bin/basalt, bin/basalt-bench, bin/basalt-device, and .venv
 ```
