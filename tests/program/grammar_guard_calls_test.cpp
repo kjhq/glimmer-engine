@@ -302,6 +302,19 @@ void guard_calls_cases() {
             CHECK(none({" to=", "user", " "}) == 2 && none({" to=", "user", "<|eot|>"}) == 2);
             CHECK(none(cat({kSelf, {"plan", " to=", "fact"}, kMsg})) == 6);   // a bare header to a tool
             CHECK(none(cat({kSelf, {"plan"}, {"<|eom|>", "<|start|>", "q"}})) == 6);
+            // it thinks once, answers once and ends
+            CHECK(none(cat({kSelf, {"plan"}, kNext, kSelf})) == 8 && none(cat({kSelf, {"plan"}, kSelf})) == 6);
+            if (!json) CHECK(none(cat({kSelf, {"plan"}, kNext, kUser, answer, {"<|eom|>"}, kEnd})) == -1);
+            if (!json) CHECK(none(cat({kUser, answer, kNext})) == 5 && none(cat({kUser, answer, {"<|eom|>", "plan"}})) == 5);
+            if (!json) CHECK(none(cat({kUser, {"plan"}, kUser})) == 6);
+            if (!json) {   // the prompt has begun the answer
+                const auto begun = ids({"<|start|>", "assistant", " to=", "user", "<|message|>"});
+                const std::vector<int64_t> head(begun.begin(), begun.end());
+                Guard h(pv);
+                CHECK(h.begin(spec, head.data(), head.size(), err) && h.on());
+                const auto v = ids({"plan", "<|eom|>", "<|start|>"});
+                CHECK(h.scan(v.data(), 3, 0) == 2);
+            }
 
             Guard g(pv);
             CHECK(g.begin(spec, prompt, 2, err));

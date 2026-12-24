@@ -126,6 +126,10 @@ private:
         bool opens = false;
         bool header = false;       // in a message's header, which has to name its recipient (call_head) before it ends
         bool text = false;         // in a message to one of ToolForm::text_to: nothing in it starts a call
+        // no_calls_: a reply that may not call would open message after message where it wanted one. So it thinks once, answers once and ends.
+        bool thought = false;      // a message to someone else than the reader (text_to but its last) has begun
+        bool answered = false;     // the message to the reader has begun
+        bool closed = false;       // and has ended
     };
     enum class Hold { pass, refused, started, text };
 
@@ -133,7 +137,8 @@ private:
     bool feed(int32_t token) { return feed_state(state_, token); }
     bool feed_state(State& s, int32_t token) const;
     bool feed_grammar(State& s, int32_t token) const;
-    // no_calls_: whether the token would address a message to a tool. A header names one of ToolForm::text_to and nothing else.
+    // no_calls_: whether the token would address a message to a tool, or open one more after the answer. A header names one of
+    // ToolForm::text_to and nothing else.
     bool addresses_tool(const State& s, int32_t token) const;
     // A form with call_start: what a token does before the grammar's own trigger sees it, and the text it leaves behind.
     Hold hold_call(State& s, int32_t token, const std::string& b) const;

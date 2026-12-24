@@ -246,6 +246,14 @@ bool Guard::begin(const std::string& grammar_json, const int64_t* prompt, size_t
         state_.header = at > 0 && prompt[at - 1] == header_open_;
         for (; state_.header && at < n_prompt; ++at)
             if (prompt[at] >= 0 && (size_t) prompt[at] < pv_.vocab->size()) state_.said += pv_.vocab->bytes((int32_t) prompt[at]);
+        if (no_calls_ && !state_.header && at > 0) {   // the prompt has begun the message itself: who it is for
+            size_t from = at - 1;
+            std::string head;
+            while (from > 0 && !is_framing((int32_t) prompt[from - 1])) --from;
+            for (size_t i = from; i + 1 < at; ++i)
+                if (prompt[i] >= 0 && (size_t) prompt[i] < pv_.vocab->size()) head += pv_.vocab->bytes((int32_t) prompt[i]);
+            if (const std::string_view to = recipient(head, role_); !to.empty()) (to == tool_form().text_to.back() ? state_.answered : state_.thought) = true;
+        }
     }
     if (!rg.grammar) {
         if (!ban_think_ && !no_calls_) return true;
@@ -352,11 +360,13 @@ bool Guard::unnamed(const State& s) const { return !s.st.active() && s.header &&
 
 bool Guard::addresses_tool(const State& s, int32_t token) const {
     if (has_grammar_ && s.st.active()) return false;   // in the JSON answer
+    if (s.closed) return !is_end(token);   // the answer is over
     const ToolForm& form = tool_form();
     if (!s.header) {   // a header in the middle of a text
         if (token != pv_.header_end) return false;
         const std::string_view to = bare_recipient(s.said);
-        return !to.empty() && std::find(form.text_to.begin(), form.text_to.end(), to) == form.text_to.end();
+        if (to.empty()) return false;
+        return s.answered || (to != form.text_to.back() && (s.thought || std::find(form.text_to.begin(), form.text_to.end(), to) == form.text_to.end()));
     }
     const std::string_view b = token >= 0 && (size_t) token < pv_.vocab->size() ? std::string_view(pv_.vocab->bytes(token)) : "";
     bool begun = false;   // a prompt may have begun the header in a way of its own: then it goes on as it likes
@@ -364,6 +374,7 @@ bool Guard::addresses_tool(const State& s, int32_t token) const {
         const std::string whole = role_ + form.call_head + to;
         if (!whole.starts_with(s.said)) continue;
         begun = true;
+        if (s.thought && to != form.text_to.back()) continue;
         const std::string_view rest = std::string_view(whole).substr(s.said.size());
         if (rest.empty() ? token == pv_.header_end : !b.empty() && !is_framing(token) && rest.starts_with(b)) return false;
     }
@@ -373,6 +384,14 @@ bool Guard::addresses_tool(const State& s, int32_t token) const {
 void Guard::note_said(State& s, int32_t token, const std::string& b) const {
     const bool active = has_grammar_ && s.st.active();
     if (active || is_framing(token)) {
+        if (no_calls_ && !active) {
+            if (token == pv_.header_end) {
+                const std::string_view to = s.header ? recipient(s.said, role_) : bare_recipient(s.said);
+                if (!to.empty()) (to == tool_form().text_to.back() ? s.answered : s.thought) = true;
+            } else if (s.answered) {
+                s.closed = true;
+            }
+        }
         s.said.clear();
         s.opens = !active && token == pv_.header_end;
         s.header = !active && token == header_open_;
