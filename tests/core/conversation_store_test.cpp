@@ -209,9 +209,11 @@ void full_while_another_writes(const std::string& dir, uint64_t id) {
 }
 
 int main() {
-    const auto path = std::filesystem::temp_directory_path() /
+    // every folder of the run is inside `root`, so removing it leaves nothing in the temporary directory
+    const auto root = std::filesystem::temp_directory_path() /
                       ("basalt-store-test-" + std::to_string((long long) basalt::platform::process_id()));
-    const auto utf8_path = path.u8string();
+    std::filesystem::create_directories(root);
+    const auto utf8_path = (root / "store").u8string();
     const std::string dir(utf8_path.begin(), utf8_path.end());
     std::vector<int32_t> ids(10000);
     for (size_t i = 0; i < ids.size(); ++i) ids[i] = (int32_t) (i * 7 + 3);
@@ -867,10 +869,9 @@ int main() {
         CHECK(st2.best(qb.data(), qb.size(), {}, true).tokens == 0);
         remove_dir(dir7);
     }
-    std::vector<basalt::platform::DirFile> left;
-    if (basalt::platform::list_files(dir, left))
-        for (const auto& f : left) basalt::platform::remove_file(dir + "/" + f.name);
-    basalt::platform::remove_file(dir);
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    if (ec) std::fprintf(stderr, "conversation_store_test: cleanup: %s\n", ec.message().c_str());
     if (failures) {
         std::fprintf(stderr, "conversation_store_test: %d failures\n", failures);
         return 1;

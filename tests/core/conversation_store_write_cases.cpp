@@ -27,6 +27,7 @@ void the_writers_are_told_apart(const std::string& dir, uint64_t id) {
     CHECK(st.write(source(streamed), err));   // the same conversation again: written, not newly stored
     st.flush();
     CHECK(st.stats().written == 3 && st.stats().streamed == 2 && st.stats().files == files);
+    remove_dir(dir);
 }
 
 // clear() drops this setting's conversations, queued or written, and the files nothing uses; another setting's files in the
@@ -69,6 +70,7 @@ void cleared_store(const std::string& dir, uint64_t id) {
     CHECK(!st.holds(a.live.ids, a.live.imgs, a.cvec) && st.stats().files == 0);
     CHECK(dir_files(dir) == others);
     CHECK(st.write(source(a), err) && st.holds(a.live.ids, a.live.imgs, a.cvec));   // usable again
+    remove_dir(dir);
 }
 
 // A conversation written from its source: the files of the queued write of its image, read back the same, whole and
